@@ -120,7 +120,8 @@ Node:
 | `id` | Resource id, `package:id/name` |
 | `state` | State description, such as "On" or "50%" (Android 11+) |
 | `role` | Role description the app set (Compose, `AccessibilityNodeInfoCompat`), such as "Tab"; may be localized |
-| `bounds` | Rectangle on the screen, not clipped |
+| `bounds` | Rectangle on the screen, as Android reports it: clipped to the node's ancestors (a row partly scrolled out of its list reports the part inside it), but not by what else the window draws over it, such as the app's own bottom bar or a floating button |
+| `drawing_order` | The node's place in the order its accessibility parent draws its children (`getDrawingOrder`, Android 7+), from 1: of two siblings that overlap, the higher lies on top. Android sorts by elevation first and counts the views of parents that are not in the tree. Not sent when 0: for the root, a node without bounds, and the virtual nodes of Compose and web views. Absent in apps built before 2026-12-04. Pinky uses it to cut what the app draws over its own lists ([android.md](android.md#what-the-app-draws-over-its-own-lists-github-issue-267-2026-12-04)). |
 | `clickable`, `long_clickable`, `checkable`, `checked`, `editable`, `scrollable`, `focusable`, `focused`, `selected`, `password`, `heading`, `disabled` | States |
 | `node` | A handle for `set_text`: stable while the view lives (it is `AccessibilityNodeInfo.hashCode()`, built from the view and window ids) |
 | `children` | Child nodes in order |
