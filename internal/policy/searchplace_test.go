@@ -167,7 +167,7 @@ func TestReadOnlySearchBoxByPlace(t *testing.T) {
 // names nothing and whose placeholder comes as a text of its own over it
 // (GitHub issue #269), whether or not the keyboard's keys are listed, and
 // into no field that only a text near it or a text that is no placeholder
-// names search.
+// names search. Enter in that box still counts as sending a message.
 func TestReadOnlySearchPlaceholder(t *testing.T) {
 	const w, h = 1179, 2556 // an iPhone's pixels; the issue's elements lie where it saw them
 	wechat := screen.App{Name: "微信", ID: "com.tencent.xin"}
@@ -238,6 +238,29 @@ func TestReadOnlySearchPlaceholder(t *testing.T) {
 		}
 		if v := e.Evaluate(in); v.Decision != tc.want || (tc.want == Deny && v.Rule != RuleReadOnly) {
 			t.Errorf("%s: %+v, want %v", tc.name, v, tc.want)
+		}
+	}
+
+	// Enter in that box still sends: only a field that names itself a
+	// search box sends nothing, lest a chat's compose field with a text
+	// that names search over it send without asking. With preset 1 it asks
+	// "Messages", and read-only, where it would ask, refuses it.
+	commits := commitsEngine(t)
+	for _, tc := range []struct {
+		name string
+		in   Input
+	}{
+		{"enter", Input{Op: OpKey, Key: "enter", App: wechat, Target: &box, Screen: known}},
+		{"enter, no field shown as focused", Input{Op: OpKey, Key: "enter", App: wechat, Screen: known}},
+		{"submit", Input{Op: OpType, App: wechat, Text: "周报", Submit: true, Target: &box, Screen: known}},
+	} {
+		if v := commits.Evaluate(tc.in); v.Decision != Ask || v.Rule != "Messages" || !v.Has(SendMessage) {
+			t.Errorf("%s in WeChat's search box with preset 1: %+v, want to ask Messages", tc.name, v)
+		}
+		in := tc.in
+		in.ReadOnly = true
+		if v := commits.Evaluate(in); v.Decision != Deny || v.Rule != RuleReadOnly {
+			t.Errorf("%s in WeChat's search box read-only with preset 1: %+v, want deny", tc.name, v)
 		}
 	}
 }

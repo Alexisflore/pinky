@@ -519,7 +519,10 @@ func idNamesSearch(id string) bool {
 // target, the field, reads as one (IsSearchField) or sits where a search
 // box does (searchBoxByPlace), or, when the screen shows no field with
 // focus (target nil), the field is one the app draws itself and the
-// screen shows a search box at its top (impliedSearchBox).
+// screen shows a search box at its top (impliedSearchBox). It decides
+// where read-only may type, not whether Enter sends: Enter in a box known
+// only by its place or its drawn placeholder still sends (see detect's
+// OpType).
 func IsSearchBox(target *screen.Element, s *screen.Screen) bool {
 	if target != nil {
 		return IsSearchField(target) || searchBoxByPlace(target, s)
@@ -952,12 +955,21 @@ func detect(in Input, cats []string) []Kind {
 			}
 		}
 	case OpType:
-		// A line break may press Enter, which sends in many chat apps.
+		// A line break may press Enter, which sends in many chat apps. Only
+		// a field that names itself a search box (IsSearchField) sends
+		// nothing. One known as a search box only by where it sits or by the
+		// placeholder drawn over it (searchBoxByPlace, isSearchPlaceholder:
+		// WeChat's search on iPhone) still sends, though read-only may type
+		// into it (IsSearchBox): else a chat's compose field with a text that
+		// names search lying over it would send a message without asking.
+		// Where sending asks, that costs one more question in such a box, and
+		// read-only refuses Enter there; WeChat shows results as one types.
 		submit := in.Submit || strings.ContainsAny(in.Text, "\n\r")
 		if submit && (has(CatMessaging) || has(CatSocial)) && !IsSearchField(t) {
 			add(SendMessage)
 		}
 	case OpKey:
+		// Enter sends as a typed line break does, above.
 		if in.Key == "enter" && (has(CatMessaging) || has(CatSocial)) && !IsSearchField(t) {
 			add(SendMessage)
 		}
