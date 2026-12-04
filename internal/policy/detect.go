@@ -131,6 +131,15 @@ func hasPrefixAny(s string, prefixes []string) bool {
 	return false
 }
 
+func hasSuffixAny(s string, suffixes []string) bool {
+	for _, x := range suffixes {
+		if strings.HasSuffix(s, x) {
+			return true
+		}
+	}
+	return false
+}
+
 func containsAny(s string, subs []string) bool {
 	for _, x := range subs {
 		if strings.Contains(s, x) {
@@ -424,18 +433,86 @@ func looksLikeURL(s string) bool {
 	return !strings.ContainsAny(s, " \t") && domainRe.MatchString(s)
 }
 
-// IsSearchField reports whether an input is a search box, by its name
-// (fieldName: its label, or its placeholder once it holds text, but not the
-// text typed into it) or its resource id. What someone typed says nothing
-// about the field: a chat's compose field that holds "Did you find it?"
-// stays one, whose Enter sends the message, and a search box that only its
-// placeholder names stays one once the agent has typed into it.
+// IsSearchField reports whether an input is a search box: its name says
+// that search is what it is for (namesSearch), or its resource id names
+// search (idNamesSearch). Its name is fieldName: its label, or its
+// placeholder once it holds text, but not the text typed into it. What
+// someone typed says nothing about the field: a chat's compose field that
+// holds "Did you find it?" stays one, whose Enter sends the message, and a
+// search box that only its placeholder names stays one once the agent has
+// typed into it (GitHub issue #269). Nor does a search word elsewhere in
+// its name: "Message #find-a-job", a channel's compose field, sends.
 func IsSearchField(e *screen.Element) bool {
 	if e == nil {
 		return false
 	}
-	text := strings.ToLower(fieldName(e) + " " + e.ID)
-	return containsAny(text, searchWords)
+	return namesSearch(fieldName(e)) || idNamesSearch(e.ID)
+}
+
+// mentionRe matches a channel or someone a name mentions, up to the next
+// space: "#find-a-job", "@sam".
+var mentionRe = regexp.MustCompile(`[#＃@＠]\S*`)
+
+// namesSearch reports whether a field's name says that search is what the
+// field is for: a search word where the name's language puts what a field
+// does, once the channels and people it mentions are left out (mentionRe).
+// That is:
+//
+//   - first: "Search", "Search messages", "Find in conversation", "Buscar",
+//     "搜索本地或网络结果", "검색어를 입력하세요";
+//   - last, in Japanese and Korean: "YouTube を検索", "채팅방 검색";
+//   - in Chinese, last after 在 ("在微信中搜索"), or anywhere after a
+//     prompt to type ("请输入搜索内容", "输入关键词搜索"). Elsewhere it may
+//     end the name of a group a compose field sends to ("发送给 专利检索").
+//
+// A search word anywhere else does not count: in the channel or person a
+// compose field names ("Message #search-team", "Message Findlay Smith"),
+// or in a field that does more than search ("Ask Meta AI or Search"). Enter
+// in such a field asks once more, which costs less than a message sent
+// without asking.
+func namesSearch(name string) bool {
+	name = strings.TrimSpace(mentionRe.ReplaceAllString(name, " "))
+	if name == "" {
+		return false
+	}
+	if isSearchLabel(name) {
+		return true
+	}
+	if ws := tokenize(name); len(ws) > 0 && searchWords[ws[0]] {
+		return true
+	}
+	if !hasCJK(name) {
+		return false
+	}
+	core := cjkCore(name)
+	if hasPrefixAny(core, cjkSearchWords) || hasSuffixAny(core, []string{"検索", "검색"}) ||
+		(strings.HasPrefix(core, "在") && hasSuffixAny(core, cjkSearchWords)) {
+		return true
+	}
+	for _, p := range cjkTypePrompts {
+		if rest, ok := strings.CutPrefix(core, p); ok && containsAny(rest, cjkSearchWords) {
+			return true
+		}
+	}
+	return false
+}
+
+// idNamesSearch reports whether a field's resource id or identifier names
+// search: one of its words (identifierWords) is a search word ("query",
+// "search_src_text"), or has "search" in it ("searchbox", "edtsearch") and
+// is no "research". An Android id's package, before ":id/", names the app
+// and not the field: in "com.google.android.googlequicksearchbox" every
+// field would be a search box.
+func idNamesSearch(id string) bool {
+	if _, after, ok := strings.Cut(id, ":id/"); ok {
+		id = after
+	}
+	for _, w := range identifierWords(id) {
+		if searchWords[w] || (strings.Contains(w, "search") && !strings.Contains(w, "research")) {
+			return true
+		}
+	}
+	return false
 }
 
 // IsSearchBox reports whether a text field typed into is a search box:
@@ -465,8 +542,8 @@ func IsSearchBox(target *screen.Element, s *screen.Screen) bool {
 //   - on its row, a "Search" button or text ("搜索", "検索"), or a button
 //     whose resource id names search (a magnifier icon); or, anywhere on
 //     the screen, a search page's heading: "历史搜索", "Recent searches";
-//     or, in the field, a text that names search: its placeholder, which
-//     the app draws on its own (isSearchPlaceholder).
+//     or, in the field, a text that reads as a search box's name: its
+//     placeholder, which the app draws on its own (isSearchPlaceholder).
 //
 // A "Send" or "Post" button beside a field at the top does not count, nor
 // do search words in a message's text.
@@ -502,9 +579,10 @@ func searchBoxByPlace(target *screen.Element, s *screen.Screen) bool {
 
 // isSearchPlaceholder reports whether e, no text field, is the placeholder
 // of the field at b that the app draws as a text of its own: a text that
-// lies in the field and names search. WeChat's search box on iPhone names
-// nothing, and its placeholder, "搜索本地或网络结果", comes as a text over
-// it (GitHub issue #269). A button or link in a field is no placeholder.
+// lies in the field and reads as a search box's name (IsSearchField).
+// WeChat's search box on iPhone names nothing, and its placeholder,
+// "搜索本地或网络结果", comes as a text over it (GitHub issue #269). A
+// button or link in a field is no placeholder.
 func isSearchPlaceholder(b screen.Rect, e *screen.Element) bool {
 	return e.Role != screen.RoleButton && e.Role != screen.RoleLink &&
 		b.Contains(e.Bounds.Center()) && IsSearchField(e)
