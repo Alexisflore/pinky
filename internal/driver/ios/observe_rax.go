@@ -200,9 +200,23 @@ func (d *Device) observeRAX(ctx context.Context, opt driver.ObserveOptions, st *
 	// done (the channels below, pictured.Wait).
 	var parts readParts
 	parts.ready = time.Since(start)
-	// What SpringBoard shows over the app, looked at in the background
-	// while the app's tree comes (see springboard.go).
+	// AssistiveTouch's process and element, asked for before the read's
+	// other requests (assistivetouch.go).
+	askNote, redial := d.prepareAssistiveTouch(ctx, rax)
+	if askNote != "" {
+		st.Trace = append(st.Trace, askNote)
+	}
+	if redial {
+		if rax, err = d.raxReady(ctx); err != nil {
+			return nil, err
+		}
+		parts.ready = time.Since(start)
+	}
+	// What SpringBoard shows over the app, and what AssistiveTouch shows
+	// over everything, looked at in the background while the app's tree
+	// comes (see springboard.go).
 	sbDone := d.kickSpringBoard(rax)
+	atDone := d.kickAssistiveTouch(rax)
 	// The display's orientation, read while the tree comes: the person
 	// may have turned the device since the last read.
 	shown := make(chan struct{})
@@ -401,6 +415,17 @@ func (d *Device) observeRAX(ctx context.Context, opt driver.ObserveOptions, st *
 			d.overlayEvents(ctx, nil, scale, si.Width, si.Height) // forget the ones gone
 		}
 	}
+	// What AssistiveTouch shows lies over everything, the home screen and
+	// the lock screen too (assistivetouch.go). The text OCR read under it
+	// is not the app's.
+	assist, atEvents, atNote := d.assistiveTouchShown(d.assistiveTouchLook(atDone, atWait), si, scale)
+	if atNote != "" {
+		st.Trace = append(st.Trace, atNote)
+	}
+	if assist.covers() {
+		covered = append(covered, assist.r)
+		lines = assist.outside(lines, si.Width, si.Height)
+	}
 	if shown, n := shownInPicture(els, scale, si.Width, si.Height, lines); n > 0 {
 		els = shown
 		st.Trace = append(st.Trace, fmt.Sprintf("%d elements the phone calls not visible are in the picture", n))
@@ -411,8 +436,16 @@ func (d *Device) observeRAX(ctx context.Context, opt driver.ObserveOptions, st *
 	if asleepRead(ctx, s, d.ScreenOn) {
 		s.Locked = true
 		lines, shot = nil, nil // a dark screen
+		assist, atEvents = atShown{}, nil
 		st.Trace = append(st.Trace, "the screen is off: read as locked")
 	}
+	// AssistiveTouch lies over everything: last. The gateway keeps gestures
+	// by ref off where it takes the touches.
+	if e, ok := assist.element(); ok {
+		s.Elements = append(s.Elements, e)
+		s.Covered = append(s.Covered, assist.r)
+	}
+	s.Events = append(s.Events, atEvents...)
 	// What a read that cannot tell the app may name (knownfront.go).
 	switch {
 	case s.Locked:

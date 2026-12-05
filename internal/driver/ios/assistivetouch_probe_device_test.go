@@ -1,0 +1,430 @@
+//go:build device
+
+package ios
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"image/png"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/DIYgod/pinky/internal/driver"
+	"github.com/DIYgod/pinky/internal/screen"
+	"github.com/DIYgod/pinky/internal/video"
+)
+
+// atSeconds returns PINKY_PROBE_SECONDS, else def.
+func atSeconds(def int) int {
+	if v, err := strconv.Atoi(os.Getenv("PINKY_PROBE_SECONDS")); err == nil && v > 0 {
+		return v
+	}
+	return def
+}
+
+// atDevice opens the phone for a look at AssistiveTouch that takes secs,
+// once the phone is connected and unlocked and runs assistivetouchd. It
+// returns a context for the look, the phone, its processes and
+// assistivetouchd's pid. PINKY_PROBE_WAIT (a duration) waits that long for
+// the person to plug the phone in, unlock it and turn AssistiveTouch on,
+// reading only the lock state and the processes meanwhile. PINKY_CONN
+// ("wifi") opens it over that connection, as TestDeviceCaptureWait.
+func atDevice(t *testing.T, secs int) (context.Context, *Device, map[uint64]string, int) {
+	t.Helper()
+	id := os.Getenv("PINKY_DEVICE")
+	if id == "" {
+		t.Skip("PINKY_DEVICE not set")
+	}
+	wait, _ := time.ParseDuration(os.Getenv("PINKY_PROBE_WAIT"))
+	ctx := ctxFor(t, wait+time.Duration(secs+120)*time.Second)
+	conn := os.Getenv("PINKY_CONN")
+	for until := time.Now().Add(wait); ; time.Sleep(2 * time.Second) {
+		_, err := findEntry(id, conn == "wifi")
+		if err == nil {
+			break
+		}
+		if time.Now().After(until) {
+			t.Fatal(err)
+		}
+	}
+	var d *Device
+	if conn != "" {
+		var err error
+		if d, err = Open(ctx, driver.Info{ID: id, Platform: driver.IOS, Connection: conn}); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { d.Close() })
+	} else {
+		d = testDevice(t)
+	}
+	for until := time.Now().Add(wait); ; time.Sleep(2 * time.Second) {
+		locked, lerr := d.Locked(ctx)
+		if lerr == nil && !locked {
+			procs, err := d.processPaths(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for pid, exe := range procs {
+				if strings.HasSuffix(exe, assistiveTouchExe) {
+					return ctx, d, procs, int(pid)
+				}
+			}
+		}
+		if time.Now().After(until) {
+			t.Fatalf("locked %v (%v), or assistivetouchd is not running: unlock the phone and turn AssistiveTouch on first", locked, lerr)
+		}
+	}
+}
+
+// TestDeviceAssistiveTouchProbe reads AssistiveTouch's elements through
+// remoteAXService while Calculator is in front, for PINKY_PROBE_SECONDS
+// (60). Turn AssistiveTouch on by hand first; meanwhile the person may drag
+// its button or open and close its menu by hand. Each change of its tree is
+// written to /tmp/pinky-ios-probe/assistivetouch.txt, with a screenshot
+// from each service and a frame of the video next to it (delete them
+// afterwards). It presses nothing but Home at the end, and never touches
+// the button or its menu.
+func TestDeviceAssistiveTouchProbe(t *testing.T) {
+	secs := atSeconds(60)
+	ctx, d, procs, atPID := atDevice(t, secs)
+	w := probeOut(t, "assistivetouch.txt")
+	for pid, exe := range procs {
+		if strings.Contains(exe, "Assistive") || strings.Contains(exe, "AccessibilityUIServer") {
+			fmt.Fprintf(w, "process %d %s\n", pid, exe)
+		}
+	}
+	t.Logf("AssistiveTouch is on (pid %d): opening Calculator", atPID)
+	if err := d.Launch(ctx, "com.apple.calculator"); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(2 * time.Second)
+	rax, err := d.raxReady(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, cancel := context.WithTimeout(ctx, 3*time.Second)
+	t0 := time.Now()
+	at, err := rax.appObject(c, atPID)
+	cancel()
+	if err != nil {
+		t.Fatalf("assistivetouchd's application element: %v", err)
+	}
+	fmt.Fprintf(w, "assistivetouchd pid %d, application element %+v in %v\n", atPID, *at, time.Since(t0).Round(time.Millisecond))
+	c, cancel = context.WithTimeout(ctx, 8*time.Second)
+	if front, err := rax.frontmostApp(c); err == nil {
+		fels, _, _ := rax.walkFrom(c, front, walkLimits{MaxElements: 120, Budget: 5 * time.Second}, nil)
+		dumpRAX(w, "front app", fels)
+	}
+	cancel()
+	decode := video.Load() == nil
+	t.Logf("watching AssistiveTouch for %d s: drag its button or open its menu by hand now", secs)
+	last := ""
+	n := 0
+	end := time.Now().Add(time.Duration(secs) * time.Second)
+	for time.Now().Before(end) {
+		rax, err := d.raxReady(ctx)
+		if err != nil {
+			fmt.Fprintf(w, "%s rax: %v\n", time.Now().Format("15:04:05.000"), err)
+			time.Sleep(time.Second)
+			continue
+		}
+		c, cancel := context.WithTimeout(ctx, 6*time.Second)
+		t0 := time.Now()
+		els, complete, err := rax.walkFrom(c, at, walkLimits{MaxElements: 80, Budget: 4 * time.Second}, nil)
+		cancel()
+		took := time.Since(t0)
+		key := atSignature(els) + fmt.Sprint(err)
+		if key != last {
+			n++
+			fmt.Fprintf(w, "\n## %d at %s: walk %v, %d elements, complete %v, err %v\n", n, time.Now().Format("15:04:05.000"), took.Round(time.Millisecond), len(els), complete, err)
+			dumpRAX(w, "assistivetouchd", els)
+			atPictures(ctx, d, w, n, decode)
+			last = key
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	home(ctx, d)
+}
+
+// TestDeviceAssistiveTouchRead reads Calculator as the agent's reads do,
+// with AssistiveTouch on, every 700 ms for PINKY_PROBE_SECONDS (120), and
+// checks what each read makes of AssistiveTouch: its button is listed and
+// in Screen.Covered, no OCR text lies under it, and the 7 key keeps only
+// its part beside the button. Each read that finds something new is
+// logged; the whole read, assistivetouchd's elements, and pictures of the
+// first reads with the button and with the menu go to
+// /tmp/pinky-ios-probe (delete them afterwards).
+//
+// Turn AssistiveTouch on by hand first, with its button away from the 7.
+// Meanwhile drag the button onto the 7's left half and leave it there for a
+// few seconds, then open its menu and close it again, by hand.
+//
+// With PINKY_AT_TAP=1 it taps the part of the 7 the read gives, once: when
+// two reads in a row put the button at one place over part of the 7, the
+// menu is closed, and that part's centre lies 10 points or more from the
+// button. The next read must find the menu closed and a 7 more in the
+// display. It never touches the button or its menu, and presses Home at
+// the end unless the phone locked.
+func TestDeviceAssistiveTouchRead(t *testing.T) {
+	secs := atSeconds(120)
+	ctx, d, _, atPID := atDevice(t, secs)
+	t.Logf("AssistiveTouch is on (pid %d): opening Calculator", atPID)
+	if err := d.Launch(ctx, "com.apple.calculator"); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(2 * time.Second)
+	w := probeOut(t, "assistivetouch-read.txt")
+	decode := video.Load() == nil
+	tap := os.Getenv("PINKY_AT_TAP") == "1"
+	margin := max(int(10*d.screen().Scale+0.5), 30)
+	var (
+		r      atRead
+		last   string      // what the read before found, to log what changed
+		full   screen.Rect // the 7's whole place, from a read with the button away from it
+		prev   screen.Rect // the button's place in the read before
+		tapped bool
+		events int // events that said the menu is open
+		seen   = map[string]bool{}
+	)
+	defer func() {
+		// A locked phone is left as it is.
+		if !r.locked() {
+			home(ctx, d)
+		}
+	}()
+	t.Log("reading Calculator: drag AssistiveTouch's button onto the 7's left half and leave it there, then open and close its menu, by hand")
+	for n, end := 0, time.Now().Add(time.Duration(secs)*time.Second); time.Now().Before(end); time.Sleep(700 * time.Millisecond) {
+		n++
+		var err error
+		if r, err = readAT(ctx, d); err != nil {
+			t.Logf("read %d: %v", n, err)
+			continue
+		}
+		if r.locked() {
+			t.Logf("read %d: the phone is locked: stopping, and leaving it as it is", n)
+			break
+		}
+		// The 7 is whole while the button is not beside it: a 7 cut by the
+		// button ends where the button begins.
+		if !r.seven.Empty() && (r.button.Empty() || intersect(atGrow(r.button, 2), r.seven).Empty()) {
+			full = r.seven
+		}
+		over := !r.button.Empty() && !full.Empty() && !intersect(r.button, full).Empty()
+		events += r.menuEvents
+		key := fmt.Sprint(r.button, r.menu, r.seven, r.s.Covered, r.menuEvents)
+		if key != last {
+			last = key
+			t.Logf("read %d (%s, %v): button %v, menu %v (events %d), 7 at %v (whole %v), covered %v, display %q",
+				n, r.st.Source, r.st.Total.Round(time.Millisecond), r.button, r.menu, r.menuEvents, r.seven, full, r.s.Covered, calcDisplay(r.s, full))
+			for _, l := range r.trace {
+				t.Logf("  %s", l)
+			}
+			atDumpRead(w, d, n, r)
+			if !r.button.Empty() && !seen["button"] || r.menu && !seen["menu"] {
+				atPictures(ctx, d, w, n, decode)
+			}
+		}
+		if !r.button.Empty() {
+			seen["button"] = true
+			if !slices.Contains(r.s.Covered, r.button) {
+				t.Errorf("read %d: the button at %v is not in Covered %v", n, r.button, r.s.Covered)
+			}
+			for _, e := range r.s.Elements {
+				if e.Source == screen.SourceOCR && r.button.Contains(e.Bounds.Center()) {
+					t.Errorf("read %d: OCR text %q at %v lies under the button at %v", n, e.Label, e.Bounds, r.button)
+				}
+			}
+		}
+		seen["menu"] = seen["menu"] || r.menu
+		if over {
+			seen["over"] = true
+			if !intersect(r.seven, r.button).Empty() {
+				t.Errorf("read %d: the 7 at %v reaches under the button at %v", n, r.seven, r.button)
+			}
+		}
+		stable := over && r.button == prev
+		prev = r.button
+		if !tap || tapped || !stable || r.menu || r.seven.Empty() {
+			continue
+		}
+		p := r.seven.Center()
+		if gap := atGap(r.button, p); gap < margin {
+			t.Logf("read %d: the 7's part beside the button has its centre %v only %d px from the button: not tapped", n, p, gap)
+			continue
+		}
+		before := calcDisplay(r.s, full)
+		t.Logf("read %d: tapping the 7 at %v, the centre of its part %v beside the button at %v", n, p, r.seven, r.button)
+		if err := d.Tap(ctx, p, driver.TapOptions{}); err != nil {
+			t.Fatalf("tap: %v", err)
+		}
+		tapped = true
+		time.Sleep(time.Second)
+		if r, err = readAT(ctx, d); err != nil {
+			t.Fatalf("the read after the tap: %v", err)
+		}
+		atDumpRead(w, d, n, r)
+		after := calcDisplay(r.s, full)
+		switch {
+		case r.menu:
+			t.Fatal("the tap opened AssistiveTouch's menu")
+		case after == before || !strings.HasSuffix(after, "7"):
+			t.Errorf("the display shows %q after the tap, %q before; want a 7 more", after, before)
+		default:
+			t.Logf("the tap reached the 7: the display shows %q, %q before", after, before)
+		}
+	}
+	t.Logf("seen %v, menu events %d, tapped %v", seen, events, tapped)
+	if !seen["button"] {
+		t.Error("no read listed AssistiveTouch's button")
+	}
+	if seen["menu"] && events == 0 {
+		t.Error("the menu was listed, but no event said it is open")
+	}
+	switch {
+	case !tap || tapped:
+	case !seen["over"]:
+		t.Error("PINKY_AT_TAP is set, but no read had the button over part of the 7")
+	default:
+		t.Error("PINKY_AT_TAP is set, but the 7's part beside the button was never still and wide enough to tap: rest the button on less of the 7")
+	}
+}
+
+// atRead is what a read of Calculator found.
+type atRead struct {
+	s          *screen.Screen
+	st         ObserveStats
+	button     screen.Rect // AssistiveTouch's button, when listed
+	menu       bool        // AssistiveTouch's menu is listed
+	menuEvents int         // events that say the menu is open
+	seven      screen.Rect // Calculator's 7 key, when listed
+	trace      []string    // the trace's lines on AssistiveTouch
+}
+
+// readAT reads the screen as the gateway does for the agent.
+func readAT(ctx context.Context, d *Device) (atRead, error) {
+	s, st, err := d.ObserveWithStats(ctx, driver.ObserveOptions{OCR: true})
+	if err != nil {
+		return atRead{}, err
+	}
+	r := atRead{s: s, st: st}
+	for _, e := range s.Elements {
+		switch {
+		case e.Path == assistiveTouchPath && e.Label == "AssistiveTouch":
+			r.button = e.Bounds
+		case e.Path == assistiveTouchPath:
+			r.menu = true
+		case e.Role == screen.RoleButton && e.Label == "7" && e.ID != "StandardInputView":
+			// Not the display, which shows a 7 once one is typed.
+			r.seven = e.Bounds
+		}
+	}
+	for _, ev := range s.Events {
+		if ev.Text == atMenuText {
+			r.menuEvents++
+		}
+	}
+	for _, l := range st.Trace {
+		if strings.Contains(l, "AssistiveTouch") {
+			r.trace = append(r.trace, l)
+		}
+	}
+	return r, nil
+}
+
+func (r atRead) locked() bool { return r.s != nil && r.s.Locked }
+
+// atDumpRead writes read n and the last look at assistivetouchd to w.
+func atDumpRead(w *os.File, d *Device, n int, r atRead) {
+	fmt.Fprintf(w, "\n## read %d at %s: %s in %v, complete %v, covered %v\n", n, time.Now().Format("15:04:05.000"), r.st.Source, r.st.Total.Round(time.Millisecond), r.st.Complete, r.s.Covered)
+	dumpScreen(w, "screen", r.s.Elements)
+	for _, ev := range r.s.Events {
+		fmt.Fprintf(w, "event: %s\n", ev.Line())
+	}
+	for _, l := range r.st.Trace {
+		fmt.Fprintf(w, "trace: %s\n", l)
+	}
+	d.at.mu.Lock()
+	look := d.at.last
+	d.at.mu.Unlock()
+	if look != nil {
+		dumpRAX(w, fmt.Sprintf("assistivetouchd, look of %s, complete %v", look.began.Format("15:04:05.000"), look.complete), look.els)
+	}
+}
+
+// calcDisplay returns the text nearest above the 7 that holds a digit: the
+// number Calculator shows above its keys.
+func calcDisplay(s *screen.Screen, seven screen.Rect) string {
+	if s == nil || seven.Empty() {
+		return ""
+	}
+	text, bottom := "", -1
+	for _, e := range s.Elements {
+		b := e.Bounds.Y + e.Bounds.H
+		if e.Bounds.Empty() || b > seven.Y || b <= bottom || !strings.ContainsAny(e.Label, "0123456789") {
+			continue
+		}
+		text, bottom = e.Label, b
+	}
+	return text
+}
+
+// atGrow returns r grown by n pixels on each side.
+func atGrow(r screen.Rect, n int) screen.Rect {
+	return screen.Rect{X: r.X - n, Y: r.Y - n, W: r.W + 2*n, H: r.H + 2*n}
+}
+
+// atGap is how far p lies from r, in pixels along the farther axis; 0 when
+// r holds it.
+func atGap(r screen.Rect, p screen.Point) int {
+	return max(r.X-p.X, p.X-(r.X+r.W), r.Y-p.Y, p.Y-(r.Y+r.H), 0)
+}
+
+// atSignature is what tells one of AssistiveTouch's trees from another.
+func atSignature(els []raxElement) string {
+	var b strings.Builder
+	for _, e := range els {
+		fmt.Fprintf(&b, "%d|%d|%#x|%v|%q|%q|%.0f,%.0f,%.0f,%.0f|%d\n", e.Type, e.AXRole, e.Traits, e.Visible, e.Label, e.Ident,
+			e.Frame.X, e.Frame.Y, e.Frame.W, e.Frame.H, e.Children)
+	}
+	return b.String()
+}
+
+// atPictures saves a screenshot from each service and a frame of the video
+// next to w, numbered n.
+func atPictures(ctx context.Context, d *Device, w *os.File, n int, decode bool) {
+	dir := filepath.Dir(w.Name())
+	save := func(name string, b []byte, err error) {
+		if err != nil {
+			fmt.Fprintf(w, "%s: %v\n", name, err)
+			return
+		}
+		p := filepath.Join(dir, fmt.Sprintf("at-%02d-%s.png", n, name))
+		if err := os.WriteFile(p, b, 0o600); err != nil {
+			fmt.Fprintf(w, "%s: %v\n", name, err)
+			return
+		}
+		fmt.Fprintf(w, "%s: %s (%d bytes)\n", name, p, len(b))
+	}
+	d.svcMu.Lock()
+	b, err := d.instrumentsShot(ctx)
+	save("instruments", b, err)
+	b, err = d.captureShot(ctx)
+	save("capture", b, err)
+	d.svcMu.Unlock()
+	if !decode {
+		fmt.Fprintln(w, "video: no decoder")
+		return
+	}
+	img, err := videoFrame(ctx, d)
+	var buf bytes.Buffer
+	if err == nil {
+		err = png.Encode(&buf, img)
+	}
+	save("video", buf.Bytes(), err)
+}
