@@ -193,7 +193,7 @@ type batchStep struct {
 	Language   string     `json:"language,omitempty" jsonschema:"As in phone_launch."`
 	Region     string     `json:"region,omitempty" jsonschema:"As in phone_launch."`
 	Intent     string     `json:"intent,omitempty" jsonschema:"Why this step, shown to the person."`
-	ApprovalID string     `json:"approval_id,omitempty" jsonschema:"From an approval_pending result for this step."`
+	ApprovalID string     `json:"approval_id,omitempty" jsonschema:"From an approval_pending result for this step: repeat the batch from this step on, with this id on it."`
 	SettleMS   *int       `json:"settle_ms,omitempty" jsonschema:"As in phone_tap."`
 }
 
@@ -569,9 +569,9 @@ func (s *Server) addTools(srv *sdk.Server, remote bool) {
 		Description: "Run up to 50 tap, type, swipe, pinch, drag, key, launch and wait_for steps in order, each settling before the next; returns one result per step and stops at the first step that is not settled (approval_pending, uncertain or an error; a screen that kept moving, settle: timeout or live, does not stop it) or whose tap left a switch or checkbox as it was. " +
 			"A step can decide by the screen it starts from, so you need not stop to look: find names its element by text instead of ref; if_shown, if_not_shown, if_on and if_off run it only when the screen meets them, and skip it otherwise; a swipe with until swipes until a text shows; wait_for waits for text. " +
 			"find, until and wait_for stop the batch when their text is not there (find also when it matches several elements, listing their refs); a skipped step does not. " +
-			"For example, scroll Settings to a switch and turn it on only if it is off: [{\"tool\":\"launch\",\"app\":\"Settings\"},{\"tool\":\"swipe\",\"direction\":\"up\",\"until\":\"Bluetooth\"},{\"tool\":\"tap\",\"find\":\"Bluetooth\",\"role\":\"switch\",\"if_off\":\"Bluetooth\"}]. " +
+			"For example, open Battery in Settings and turn on Battery Percentage only if it is off: [{\"tool\":\"launch\",\"app\":\"Settings\"},{\"tool\":\"swipe\",\"direction\":\"up\",\"until\":\"Battery\"},{\"tool\":\"tap\",\"find\":\"Battery\"},{\"tool\":\"tap\",\"find\":\"Battery Percentage\",\"role\":\"switch\",\"if_off\":\"Battery Percentage\"}]. " +
 			"All steps share the call's 45 s, waits and every swipe of until included; when they run out, the result names the steps not done. " +
-			"If a step returns approval_pending, repeat that step alone (with its approval_id), then continue.",
+			"If a step returns approval_pending, repeat the batch from that step on, with the step's approval_id on it: the steps before it are done.",
 		InputSchema: schema[batchIn](func(p map[string]*jsonschema.Schema) {
 			item := p["steps"].Items
 			enum(item.Properties["tool"], stepTools...)

@@ -494,24 +494,93 @@ func TestBatchStepArguments(t *testing.T) {
 }
 
 // A step that names its element by text asks as any other when the rules
-// say so, and runs when repeated alone with the approval_id, the element
-// found again by its text.
+// say so. The batch's message says to repeat it from that step on, with the
+// approval_id on it; so repeated, the step finds its element by text again
+// and runs, the steps after it run too, and the ones before it do not run
+// again.
 func TestBatchFindAsks(t *testing.T) {
 	g, dev := newTestGateway(t, func(o *Options) { o.MaxBlock = 20 * time.Millisecond })
 	s, _ := connect(t, g, "Lunch")
 	toCart(t, s)
 	ctx := context.Background()
-	res := s.Batch(ctx, BatchRequest{Steps: []Action{{Tool: "tap", Find: "Place order"}, {Tool: "key", Key: "home"}}})
-	if res.Status != StatusPending || res.ApprovalID == "" || res.Rule != "Payments" || len(res.Steps) != 1 {
+	steps := []Action{
+		{Tool: "type", Find: "Note for the restaurant", Text: "No onions"},
+		{Tool: "tap", Find: "Place order"},
+		{Tool: "key", Key: "home"},
+	}
+	res := s.Batch(ctx, BatchRequest{Steps: steps})
+	if res.Status != StatusPending || res.ApprovalID == "" || res.Rule != "Payments" || len(res.Steps) != 2 {
 		t.Fatalf("batch: %+v", res)
+	}
+	want := fmt.Sprintf("Stopped at step 2 of 3, which waits for the person: to go on, repeat the batch from step 2 on, with approval_id %q on that step.", res.ApprovalID)
+	if res.Message != want {
+		t.Fatalf("message %q, want %q", res.Message, want)
 	}
 	if err := g.Decide(waitNeed(t, g).ID, AllowOnce, ""); err != nil {
 		t.Fatal(err)
 	}
-	res = s.Batch(ctx, BatchRequest{Steps: []Action{{Tool: "tap", Find: "Place order", ApprovalID: res.ApprovalID}}})
+	steps = steps[1:]
+	steps[0].ApprovalID = res.ApprovalID
+	res = s.Batch(ctx, BatchRequest{Steps: steps})
 	mustStatus(t, res, StatusSettled)
-	if dev.Current() != "done" {
-		t.Fatalf("on %q: the approved step did not run", dev.Current())
+	if len(res.Steps) != 2 || res.Steps[0].Screen == nil || !strings.Contains(res.Steps[0].Screen.Render(), "Order placed") {
+		t.Fatalf("the approved step did not run: %+v", res)
+	}
+	if dev.Current() != "home" || countInputs(dev, "type") != 1 {
+		t.Fatalf("on %q after %+v", dev.Current(), dev.Inputs())
+	}
+}
+
+// A step the person approved runs only on the screen they were asked
+// about. When, repeated with the approval_id, its text finds another
+// element than the one they were asked about (with another label, or
+// elsewhere), or its condition no longer holds, it is stale and nothing is
+// done, nor are the steps after it.
+func TestBatchApprovedStepStale(t *testing.T) {
+	pay := func(label string, y int) []screen.Element {
+		return []screen.Element{{Role: screen.RoleButton, Label: label, Source: screen.SourceTree,
+			Bounds: screen.Rect{X: 40, Y: y, W: 1000, H: 140}}}
+	}
+	// Text read from the screen's picture only: the screen's text, which the
+	// approval compares, leaves it out while the tree has elements, so only
+	// the step's condition sees it.
+	changed := []screen.Element{{Role: screen.RoleText, Label: "Price changed", Source: screen.SourceOCR,
+		Bounds: screen.Rect{X: 40, Y: 1800, W: 600, H: 60}}}
+	for _, tc := range []struct {
+		name          string
+		step          Action
+		before, after []screen.Element
+	}{
+		{"another label", Action{Tool: "tap", Find: "Pay now"}, pay("Pay now · $12.80", 1500), pay("Pay now · $18.40", 1500)},
+		{"elsewhere", Action{Tool: "tap", Find: "Pay now"}, pay("Pay now · $12.80", 1500), pay("Pay now · $12.80", 1800)},
+		{"condition", Action{Tool: "tap", Find: "Place order", If: Cond{NotShown: "Price changed"}}, nil, changed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g, dev := newTestGateway(t, func(o *Options) { o.MaxBlock = 20 * time.Millisecond })
+			s, _ := connect(t, g, "Lunch")
+			toCart(t, s)
+			dev.SetOverlay(tc.before)
+			ctx := context.Background()
+			s.Observe(ctx, ObserveRequest{})
+			taps := countInputs(dev, "tap")
+			steps := []Action{tc.step, {Tool: "key", Key: "home"}}
+			res := s.Batch(ctx, BatchRequest{Steps: steps})
+			if res.Status != StatusPending || res.ApprovalID == "" || len(res.Steps) != 1 {
+				t.Fatalf("batch: %+v", res)
+			}
+			if err := g.Decide(waitNeed(t, g).ID, AllowOnce, ""); err != nil {
+				t.Fatal(err)
+			}
+			dev.SetOverlay(tc.after)
+			steps[0].ApprovalID = res.ApprovalID
+			res = s.Batch(ctx, BatchRequest{Steps: steps})
+			if res.Status != StatusStale || len(res.Steps) != 1 || !strings.Contains(res.Steps[0].Message, "changed while the approval waited") {
+				t.Fatalf("repeated: %+v", res)
+			}
+			if countInputs(dev, "tap") != taps || countInputs(dev, "key") != 0 || dev.Current() != "cart" {
+				t.Fatalf("on %q after %+v", dev.Current(), dev.Inputs())
+			}
+		})
 	}
 }
 

@@ -2279,6 +2279,11 @@ func (g *Gateway) readBack(ctx context.Context, l *lease) (*screen.Screen, error
 // a swipe with until whose text does not show, stop it as a step that did
 // not take does (Result.Matched false), and so does one the call's budget
 // cut short (Result.cut).
+//
+// A step that waits for the person (approval_pending) is finished by the
+// batch repeated from that step on, with its approval_id on it: the steps
+// before it ran already, and a step with find, a condition or until cannot
+// go alone (Session.Act).
 func (s *Session) Batch(ctx context.Context, req BatchRequest) *Result {
 	if len(req.Steps) == 0 {
 		return errResult(ErrInvalidArgument, "steps is empty.")
@@ -2355,6 +2360,12 @@ func (s *Session) Batch(ctx context.Context, req BatchRequest) *Result {
 	case last.cut:
 		out.Message = fmt.Sprintf("Ran %s of %d, then stopped: the call's %s were running out. Not done: %s; continue with it in a new call.",
 			partSpan(n), total, human(g.opt.CallBudget), restSpan(n, total))
+	case last.Status == StatusPending:
+		// The step's own message says to repeat the call, which would run
+		// the steps before it again. Sent alone, a step with find, a
+		// condition or until is refused (Session.Act).
+		out.Message = fmt.Sprintf("Stopped at step %d of %d, which waits for the person: to go on, repeat the batch from step %d on, with approval_id %q on that step.",
+			n, total, n, last.ApprovalID)
 	case n < total && last.unchanged:
 		out.Message = fmt.Sprintf("Stopped at step %d of %d: the switch it tapped is as it was. Not done: %s.",
 			n, total, stepSpan(n+1, total))

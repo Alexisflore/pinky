@@ -354,7 +354,8 @@ func argsJSON(m map[string]any) string {
 // Act runs one action through the pipeline.
 func (s *Session) Act(ctx context.Context, c Call, a Action) *Result {
 	if a.batchOnly() {
-		return errResult(ErrInvalidArgument, "find, role, conditions, until and wait_for go with phone_batch steps only.")
+		return errResult(ErrInvalidArgument, "find, role, conditions, until and wait_for go with phone_batch steps only. "+
+			"To repeat such a step with its approval_id, repeat the batch from that step on, with the approval_id on it.")
 	}
 	if res := a.check(); res != nil {
 		return res

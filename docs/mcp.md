@@ -394,11 +394,11 @@ Lists installed apps inside the agent's scope, user apps first, one per line: `N
 | `steps` | array, ≤ 50 | Each step has `tool` (`tap`, `type`, `swipe`, `pinch`, `drag`, `key`, `launch`, with or without the `phone_` prefix, or `wait_for`) and that tool's arguments, plus its own `intent`, `approval_id` and `settle_ms`, and those [below](#steps-that-decide-by-the-screen) |
 | `intent` | string | For steps without their own |
 
-Steps run in order, each settling first, and the batch stops at the first step that is not `settled` (`approval_pending`, `uncertain`, an error); a step whose screen kept moving (`settle: timeout` or `settle: live`) does not stop it. It also stops at a `settled` step whose tap left a switch or checkbox as it was ("[97] is still on after the tap"), as the steps after it may count on the change: "Stopped at step 2 of 4: the switch it tapped is as it was. Not done: steps 3-4." A batch also stops before a step when the call's 45 s may not be enough for it (as long as its slowest step so far, at least 5 s): the result is the last step's, and its message says how many steps ran and which did not ("Ran steps 1-3 of 6, then stopped: … Not done: steps 4-6; continue with it in a new call."). The result's first line is the last step's status; then `step N:` blocks follow with each step's status and changes. To finish a batch that stopped at `approval_pending`, repeat that step alone as its own tool call with the `approval_id`.
+Steps run in order, each settling first, and the batch stops at the first step that is not `settled` (`approval_pending`, `uncertain`, an error); a step whose screen kept moving (`settle: timeout` or `settle: live`) does not stop it. It also stops at a `settled` step whose tap left a switch or checkbox as it was ("[97] is still on after the tap"), as the steps after it may count on the change: "Stopped at step 2 of 4: the switch it tapped is as it was. Not done: steps 3-4." A batch also stops before a step when the call's 45 s may not be enough for it (as long as its slowest step so far, at least 5 s): the result is the last step's, and its message says how many steps ran and which did not ("Ran steps 1-3 of 6, then stopped: … Not done: steps 4-6; continue with it in a new call."). The result's first line is the last step's status; then `step N:` blocks follow with each step's status and changes. A batch that stops at `approval_pending` says how to go on: "Stopped at step 2 of 4, which waits for the person: to go on, repeat the batch from step 2 on, with approval_id "ap_7f3a" on that step." The steps before it are done, so the new `phone_batch` starts at that step, with its `approval_id`, followed by the steps after it.
 
 #### Steps that decide by the screen
 
-A step can decide by the screen it starts from, so that the agent need not stop to look and decide when it knows what comes next: open Settings, swipe until a switch shows, tap it only if it is off.
+A step can decide by the screen it starts from, so that the agent need not stop to look and decide when it knows what comes next: open Settings, swipe until Battery shows, open it, and turn on Battery Percentage only if it is off.
 
 | Argument | Steps | Meaning |
 | --- | --- | --- |
@@ -416,18 +416,18 @@ A step whose condition is not met does nothing and keeps no step in history: its
 
 Every swipe of `until` is an action of its own, as every step is: the rules, approvals, history, Stop and taking over treat it as a `phone_swipe`. Waits and every swipe count against the call's 45 s. From the second swipe on, a swipe starts only while the call has time left for one as long as its slowest action so far (at least 5 s), and a wait ends when the call's time does; the batch then stops and names what it did not do: "Ran steps 1-2 and part of step 3 of 5, then stopped: the call's 45 s were running out. Not done: the rest of step 3, then steps 4-5; continue with it in a new call."
 
-A step with `find` that returns `approval_pending` is repeated alone with its `approval_id` and the same `find`: Pinky finds the element by its text again, and runs the step only while it is there, and its condition holds, as when the person was asked.
+A step with `find`, a condition or `until` that returns `approval_pending` goes back into the batch as it was, with its `approval_id` on it, as the batch's message says. Pinky finds the element by its text again and runs the step only when that is still the element the person was asked about and the step's condition still holds; otherwise the step returns `stale`, and nothing is done. Such a step cannot go alone as its own tool call (`invalid_argument`), and a `phone_tap` with the ref the step found is another call than the one the person was asked about: Pinky refuses it with that `approval_id`, and without it asks the person again.
 
 ```json
 {"steps": [
   {"tool": "launch", "app": "Settings"},
-  {"tool": "swipe", "direction": "up", "until": "Bluetooth"},
-  {"tool": "tap", "find": "Bluetooth", "role": "switch", "if_off": "Bluetooth"},
-  {"tool": "wait_for", "text": "Connected", "timeout_ms": 15000}
+  {"tool": "swipe", "direction": "up", "until": "Battery"},
+  {"tool": "tap", "find": "Battery"},
+  {"tool": "tap", "find": "Battery Percentage", "role": "switch", "if_off": "Battery Percentage"}
 ]}
 ```
 
-The tap of the third step checks the switch turned, as every tap of a switch does, and stops the batch when it did not.
+On an iPhone or a Pixel in English, this turns on the battery percentage when it is off. Labels differ between phones, versions and languages, and a step whose `find`, `until` or switch is not on the screen stops the batch there. The last tap checks the switch turned, as every tap of a switch does, and stops the batch when it did not.
 
 ### phone_read_list
 
