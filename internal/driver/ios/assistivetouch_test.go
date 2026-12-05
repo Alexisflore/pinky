@@ -203,6 +203,18 @@ func TestAssistiveTouchOverCalculator(t *testing.T) {
 	if r, ok := at["under"]; ok {
 		t.Errorf("an element wholly under the button is listed at %+v", r)
 	}
+	// Lower down the button covers the 7's bottom left corner but not its
+	// middle: the 7 is listed whole, as the keyboard leaves such elements,
+	// and a tap on its middle is clear of the button.
+	low := screen.Rect{X: 0, Y: 700, W: 120, H: 120}
+	els, _, _ = raxScreenElements(calc, 2, w, h, "com.apple.calculator", low)
+	clear(at)
+	for _, e := range els {
+		at[e.Label] = e.Bounds
+	}
+	if r := at["7"]; r != (screen.Rect{X: 33, Y: 617, W: 150, H: 150}) || low.Contains(r.Center()) {
+		t.Errorf("with the button at %+v over its corner, the 7 at %+v; want all of it, 33,617 150x150", low, r)
+	}
 	e, ok := a.element()
 	if !ok || e.Role != screen.RoleButton || e.Label != "AssistiveTouch" || e.Bounds != button || e.Source != screen.SourceTree || e.Path != assistiveTouchPath {
 		t.Errorf("the button's element %+v, %v", e, ok)

@@ -253,21 +253,25 @@ func TestDeviceAssistiveTouchProbe(t *testing.T) {
 // TestDeviceAssistiveTouchRead reads Calculator as the agent's reads do,
 // with AssistiveTouch on, every 700 ms for PINKY_PROBE_SECONDS (120), and
 // checks what each read makes of AssistiveTouch: its button is listed and
-// in Screen.Covered, no OCR text lies under it, and the 7 key keeps only
-// its part beside the button. Each read that finds something new is
-// logged; the whole read, assistivetouchd's elements, and pictures of the
-// first reads with the button and with the menu go to
+// in Screen.Covered, no OCR text lies under it, and a 7 key whose middle
+// the button covers keeps only its part beside the button. A 7 the button
+// covers less of is listed whole, as the keyboard leaves such elements,
+// and must keep its middle clear of the button. Each read that finds
+// something new is logged; the whole read, assistivetouchd's elements,
+// and pictures of the first reads with the button and with the menu go to
 // /tmp/pinky-ios-probe (delete them afterwards).
 //
 // Turn AssistiveTouch on by hand first, with its button away from the 7:
 // Calculator opens once a look finds the button (atDevice). Meanwhile drag
 // the button onto the 7's left half and leave it there for a few seconds,
-// then open its menu and close it again, by hand.
+// then open its menu and close it again, by hand. When let go, the button
+// moves to the nearest edge of the screen, so it rests against the left
+// edge over the 7's left part, as in the report.
 //
-// With PINKY_AT_TAP=1 it taps the part of the 7 the read gives, once: when
-// two reads in a row put the button at one place over part of the 7, the
-// menu is closed, and that part's centre lies 10 points or more from the
-// button. The next read must find the menu closed and a 7 more in the
+// With PINKY_AT_TAP=1 it taps the 7 as the read lists it, at its centre,
+// once: when two reads in a row put the button at one place over part of
+// the 7, the menu is closed, and that centre lies 10 points or more from
+// the button. The next read must find the menu closed and a 7 more in the
 // display. It never touches the button or its menu, and presses Home at
 // the end unless the phone locked.
 //
@@ -290,6 +294,7 @@ func TestDeviceAssistiveTouchRead(t *testing.T) {
 		last   string      // what the read before found, to log what changed
 		full   screen.Rect // the 7's whole place, from a read with the button away from it
 		prev   screen.Rect // the button's place in the read before
+		near   string      // why the 7 was last not tapped
 		tapped bool
 		events int // events that said the menu is open
 		seen   = map[string]bool{}
@@ -354,8 +359,14 @@ func TestDeviceAssistiveTouchRead(t *testing.T) {
 		seen["menu"] = seen["menu"] || r.menu
 		if over {
 			seen["over"] = true
-			if !intersect(r.seven, r.button).Empty() {
-				t.Errorf("read %d: the 7 at %v reaches under the button at %v", n, r.seven, r.button)
+			// The read cuts the 7 only when the button covers its middle,
+			// as it does under the keyboard: a 7 the button covers a corner
+			// of is listed whole.
+			switch {
+			case r.button.Contains(full.Center()) && !intersect(r.seven, r.button).Empty():
+				t.Errorf("read %d: the 7 at %v reaches under the button at %v, which covers its middle", n, r.seven, r.button)
+			case !r.seven.Empty() && r.button.Contains(r.seven.Center()):
+				t.Errorf("read %d: the 7 at %v has its middle under the button at %v", n, r.seven, r.button)
 			}
 		}
 		stable := over && r.button == prev
@@ -365,11 +376,14 @@ func TestDeviceAssistiveTouchRead(t *testing.T) {
 		}
 		p := r.seven.Center()
 		if gap := atGap(r.button, p); gap < margin {
-			t.Logf("read %d: the 7's part beside the button has its centre %v only %d px from the button: not tapped", n, p, gap)
+			if s := fmt.Sprintf("the 7 at %v has its centre %v only %d px from the button at %v: not tapped", r.seven, p, gap, r.button); s != near {
+				near = s
+				t.Logf("read %d: %s", n, s)
+			}
 			continue
 		}
 		before := calcDisplay(r.s, full)
-		t.Logf("read %d: tapping the 7 at %v, the centre of its part %v beside the button at %v", n, p, r.seven, r.button)
+		t.Logf("read %d: tapping the 7 at %v, the centre of %v (whole %v), with the button at %v", n, p, r.seven, full, r.button)
 		if err := d.Tap(ctx, p, driver.TapOptions{}); err != nil {
 			t.Fatalf("tap: %v", err)
 		}
@@ -410,7 +424,7 @@ func TestDeviceAssistiveTouchRead(t *testing.T) {
 	case !seen["over"]:
 		t.Error("PINKY_AT_TAP is set, but no read had the button over part of the 7")
 	default:
-		t.Error("PINKY_AT_TAP is set, but the 7's part beside the button was never still and wide enough to tap: rest the button on less of the 7")
+		t.Error("PINKY_AT_TAP is set, but the 7 as read was never still and far enough from the button to tap: rest the button on less of the 7")
 	}
 }
 
