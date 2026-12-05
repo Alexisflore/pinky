@@ -736,21 +736,9 @@ func ownerPIDs(nodes []axNode) []uint64 {
 }
 
 // webProcess reports whether process pid is WebKit's web content, by the
-// process list (webCache).
+// process list (knowWeb).
 func (d *Device) webProcess(ctx context.Context, pid uint64) bool {
-	pids := []int{int(pid)}
-	d.svcMu.Lock()
-	stale := d.web.stale(pids, time.Now())
-	d.svcMu.Unlock()
-	if len(stale) > 0 {
-		procs, err := d.processPaths(ctx)
-		if err != nil {
-			return false
-		}
-		d.svcMu.Lock()
-		d.web.learn(pids, procs, time.Now())
-		d.svcMu.Unlock()
-	}
+	d.knowWeb(ctx, []int{int(pid)})
 	d.svcMu.Lock()
 	defer d.svcMu.Unlock()
 	return d.web.m[int(pid)].web
