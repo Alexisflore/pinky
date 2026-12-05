@@ -21,6 +21,9 @@ type link struct {
 	// tunnelOnly marks a link without usbmuxd (OpenOverTunnel): lockdown
 	// services go through their twins on the tunnel (shim.go).
 	tunnelOnly bool
+	// connect connects to a lockdown service through usbmuxd
+	// (serviceConn); for tests, nil being goios.ConnectToService.
+	connect func(goios.DeviceEntry, string) (goios.DeviceConnectionInterface, error)
 
 	rsdConn  io.Closer // the RSD connection the host was announced on, open for rsdLinger
 	rsdClose sync.Once
