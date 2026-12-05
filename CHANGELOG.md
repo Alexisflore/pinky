@@ -2,6 +2,10 @@
 
 What changed for people in each release of Pinky, newest first. A version is the release's date in Asia/Shanghai and that day's count: 2026.1107.2 is the second release of 7 November 2026. Notes wait under "Unreleased" until the next release takes them; see [docs/RELEASING.md](docs/RELEASING.md).
 
+## Unreleased
+
+- On a Mac, text read from the screen's picture is now much more accurate on phones set to Korean, Russian, Thai, Arabic, Vietnamese, French, German and many other languages: Pinky reads it in the phone's own language first, when your version of macOS can read that language. Thanks @waggunet for reporting it.
+
 ## 2026.1206.1 (2026-12-06)
 
 - On an iPhone over Wi-Fi, screen reads no longer stop every 30 seconds or so to wait for the phone's list of apps, which made some of them a second or so slower. Thanks @SamuelZ12 for reporting it.
