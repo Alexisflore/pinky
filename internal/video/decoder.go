@@ -40,6 +40,7 @@ type Decoder struct {
 	ctx      unsafe.Pointer // AVCodecContext*
 	pkt      unsafe.Pointer // AVPacket*
 	frame    unsafe.Pointer // AVFrame*: the decoded picture, maybe in GPU memory
+	kept     unsafe.Pointer // AVFrame*: the picture Keep kept, a reference to it
 	sw       unsafe.Pointer // AVFrame*: the picture mapped or copied to the CPU
 	dst      unsafe.Pointer // AVFrame*: describes the caller's RGBA image or planes
 	sws      unsafe.Pointer // SwsContext*: scales planes (ScaleNV12, ConvertYUV)
@@ -51,6 +52,7 @@ type Decoder struct {
 	retagged bool   // the stream's own color description cannot be converted: see retag
 	config   []byte // a configuration packet waiting for the next frame
 	have     bool   // frame holds a picture
+	haveKept bool   // kept holds a picture
 	hwFrames int    // pictures that came from the hardware decoder
 	swFrames int    // pictures decoded in software
 	mapFails int    // pictures that could not be mapped and were copied
@@ -117,11 +119,12 @@ func NewDecoder(codec driver.Codec, opt DecoderOptions) (*Decoder, error) {
 	}
 	d.pkt = l.av_packet_alloc()
 	d.frame = l.av_frame_alloc()
+	d.kept = l.av_frame_alloc()
 	d.sw = l.av_frame_alloc()
 	d.dst = l.av_frame_alloc()
 	d.sws = l.sws_alloc_context()
 	d.rgb = l.sws_alloc_context()
-	if d.pkt == nil || d.frame == nil || d.sw == nil || d.dst == nil || d.sws == nil || d.rgb == nil {
+	if d.pkt == nil || d.frame == nil || d.kept == nil || d.sw == nil || d.dst == nil || d.sws == nil || d.rgb == nil {
 		d.Close()
 		return nil, errors.New("video: out of memory")
 	}
@@ -273,18 +276,64 @@ func (d *Decoder) Receive() (pic Picture, ok bool, err error) {
 		return Picture{}, false, fmt.Errorf("video: picture of %dx%d", w, h)
 	}
 	d.have = true
-	hw := d.hwPixFmt >= 0 && getInt32(d.frame, frameFormat) == d.hwPixFmt
-	if hw {
+	pic = d.describe(d.frame)
+	if pic.Hardware {
 		d.hwFrames++
 	} else {
 		d.swFrames++
 	}
-	pts := getInt64(d.frame, framePTS)
+	return pic, true, nil
+}
+
+// describe describes a decoded picture.
+func (d *Decoder) describe(frame unsafe.Pointer) Picture {
+	pts := getInt64(frame, framePTS)
 	var dur time.Duration
 	if pts != avNoPTS {
 		dur = time.Duration(pts) * time.Microsecond
 	}
-	return Picture{Width: w, Height: h, PTS: dur, Hardware: hw}, true, nil
+	return Picture{
+		Width:    int(getInt32(frame, frameWidth)),
+		Height:   int(getInt32(frame, frameHeight)),
+		PTS:      dur,
+		Hardware: d.hwPixFmt >= 0 && getInt32(frame, frameFormat) == d.hwPixFmt,
+	}
+}
+
+// Keep keeps the last picture Receive returned until the next Keep or
+// Close, so that ConvertKept can convert it after the decoder went on to
+// later pictures: a caller that decodes a stream as it comes and converts
+// only the picture someone asks for keeps each picture it decodes. It
+// keeps a reference to the picture, not a copy, which costs next to
+// nothing; a hardware picture keeps its GPU surface, one of the few the
+// decoder has to spare.
+func (d *Decoder) Keep() error {
+	if !d.have {
+		return errors.New("video: no picture to keep")
+	}
+	d.l.av_frame_unref(d.kept)
+	d.haveKept = false
+	if r := d.l.av_frame_ref(d.kept, d.frame); r < 0 {
+		return d.l.averror("keep picture", r)
+	}
+	d.haveKept = true
+	return nil
+}
+
+// Kept describes the picture Keep kept; ok is false when there is none.
+func (d *Decoder) Kept() (pic Picture, ok bool) {
+	if !d.haveKept {
+		return Picture{}, false
+	}
+	return d.describe(d.kept), true
+}
+
+// ConvertKept writes the picture Keep kept into dst, as Convert does.
+func (d *Decoder) ConvertKept(dst *image.RGBA) error {
+	if !d.haveKept {
+		return errors.New("video: no kept picture to convert")
+	}
+	return d.convert(d.kept, dst)
 }
 
 // Convert writes the last picture Receive returned into dst, scaled to
@@ -294,12 +343,17 @@ func (d *Decoder) Convert(dst *image.RGBA) error {
 	if !d.have {
 		return errors.New("video: no picture to convert")
 	}
+	return d.convert(d.frame, dst)
+}
+
+// convert writes the picture in frame into dst, as Convert says.
+func (d *Decoder) convert(frame unsafe.Pointer, dst *image.RGBA) error {
 	b := dst.Bounds()
 	if b.Min != (image.Point{}) || dst.Stride != 4*b.Dx() || b.Dx() <= 0 || b.Dy() <= 0 || len(dst.Pix) < dst.Stride*b.Dy() {
 		return errors.New("video: Convert needs an image.NewRGBA picture")
 	}
 	l := d.l
-	src, err := d.onCPU()
+	src, err := d.onCPU(frame)
 	if err != nil {
 		return err
 	}
@@ -336,13 +390,13 @@ func (d *Decoder) Convert(dst *image.RGBA) error {
 	return nil
 }
 
-// onCPU returns the last picture where the CPU can read it: the decoder's
-// own frame, or for a picture of the hardware decoder, its GPU surface
-// mapped for reading where the platform can (no copy on VideoToolbox),
-// else copied to the CPU. The caller unrefs d.sw when it returns that.
-func (d *Decoder) onCPU() (unsafe.Pointer, error) {
+// onCPU returns the picture in src (the last picture, or the kept one)
+// where the CPU can read it: src itself, or for a picture of the hardware
+// decoder, its GPU surface mapped for reading where the platform can (no
+// copy on VideoToolbox), else copied to the CPU. The caller unrefs d.sw
+// when it returns that.
+func (d *Decoder) onCPU(src unsafe.Pointer) (unsafe.Pointer, error) {
 	l := d.l
-	src := d.frame
 	if d.hwPixFmt < 0 || getInt32(src, frameFormat) != d.hwPixFmt {
 		return src, nil
 	}
@@ -385,7 +439,8 @@ func (d *Decoder) mapFrame(src unsafe.Pointer) int32 {
 }
 
 // Flush drops the pictures the decoder holds, as after a gap in the
-// stream; it decodes again from the next key frame.
+// stream; it decodes again from the next key frame. The picture Keep kept
+// stays.
 func (d *Decoder) Flush() {
 	if !d.closed {
 		d.l.avcodec_flush_buffers(d.ctx)
@@ -407,9 +462,13 @@ func (d *Decoder) Close() {
 		return
 	}
 	d.closed = true
+	d.have, d.haveKept = false, false
 	l := d.l
 	if d.frame != nil {
 		l.av_frame_free(&d.frame)
+	}
+	if d.kept != nil {
+		l.av_frame_free(&d.kept)
 	}
 	if d.sw != nil {
 		l.av_frame_free(&d.sw)

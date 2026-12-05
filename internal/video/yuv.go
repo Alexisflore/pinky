@@ -46,7 +46,7 @@ func (d *Decoder) ConvertYUV(dst *YUV) error {
 		return errors.New("video: no picture to convert")
 	}
 	l := d.l
-	src, err := d.onCPU()
+	src, err := d.onCPU(d.frame)
 	if err != nil {
 		return err
 	}
@@ -163,7 +163,7 @@ func (d *Decoder) ScaleNV12(dst *YUV, w, h int) error {
 	if w <= 0 || h <= 0 {
 		return fmt.Errorf("video: scale to %dx%d", w, h)
 	}
-	src, err := d.onCPU()
+	src, err := d.onCPU(d.frame)
 	if err != nil {
 		return err
 	}

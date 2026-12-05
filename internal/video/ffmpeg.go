@@ -103,6 +103,7 @@ type lib struct {
 	av_frame_alloc                func() unsafe.Pointer
 	av_frame_free                 func(*unsafe.Pointer)
 	av_frame_unref                func(unsafe.Pointer)
+	av_frame_ref                  func(unsafe.Pointer, unsafe.Pointer) int32
 	av_frame_get_buffer           func(unsafe.Pointer, int32) int32
 	av_hwdevice_find_type_by_name func(string) int32
 	av_hwdevice_ctx_create        func(*unsafe.Pointer, int32, unsafe.Pointer, unsafe.Pointer, int32) int32
@@ -330,6 +331,7 @@ func load() (*lib, error) {
 	reg(&l.av_frame_alloc, hAvutil, "av_frame_alloc")
 	reg(&l.av_frame_free, hAvutil, "av_frame_free")
 	reg(&l.av_frame_unref, hAvutil, "av_frame_unref")
+	reg(&l.av_frame_ref, hAvutil, "av_frame_ref")
 	reg(&l.av_frame_get_buffer, hAvutil, "av_frame_get_buffer")
 	reg(&l.av_hwdevice_find_type_by_name, hAvutil, "av_hwdevice_find_type_by_name")
 	reg(&l.av_hwdevice_ctx_create, hAvutil, "av_hwdevice_ctx_create")

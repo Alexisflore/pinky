@@ -22,7 +22,7 @@ func (d *Decoder) Luma(fn func(plane []byte, stride, width, height int, fullRang
 		return errors.New("video: no picture")
 	}
 	l := d.l
-	src, err := d.onCPU()
+	src, err := d.onCPU(d.frame)
 	if err != nil {
 		return err
 	}
