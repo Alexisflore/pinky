@@ -49,10 +49,10 @@ var (
 // the encoder rounds the video's size to a multiple of 8 or 16.
 const frameSlack = 0.02
 
-// frameWait bounds the wait for a frame. The gateway waits for a key frame
-// it asks for, but the phone's encoder restarts at most once a second, and
-// a screen that keeps moving (a game, a video) then sends no pause either:
-// at frameWait the newest picture decoded is taken, or a screenshot.
+// frameWait bounds the wait for a frame. A stream opened for it starts with
+// a key frame once scrcpy's encoder runs; joining the mirror's stream, the
+// gateway asks for a key frame, and the encoder restarts at most once a
+// second. At frameWait the newest picture decoded is taken, or a screenshot.
 var frameWait = 1500 * time.Millisecond
 
 // textSource captures a screen for OCR.

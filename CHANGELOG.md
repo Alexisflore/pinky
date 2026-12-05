@@ -2,6 +2,10 @@
 
 What changed for people in each release of Pinky, newest first. A version is the release's date in Asia/Shanghai and that day's count: 2026.1107.2 is the second release of 7 November 2026. Notes wait under "Unreleased" until the next release takes them; see [docs/RELEASING.md](docs/RELEASING.md).
 
+## Unreleased
+
+- On an iPhone over Wi-Fi, screen reads no longer wait 2.5 s for a picture while something on the screen keeps moving, such as a video playing in a feed. Thanks @SamuelZ12 for reporting it.
+
 ## 2026.1205.5 (2026-12-05)
 
 - Diagnostics attached to feedback now also take out IPv6 addresses written in their short form, with "::", such as a phone's address on Wi-Fi.

@@ -161,6 +161,7 @@ type Gateway struct {
 	hubMu      sync.Mutex
 	hubs       map[string]*hub
 	hubsClosed bool
+	slowShots  map[string]time.Time // when frameShot last logged a slow picture of a stream (frameshot.go)
 
 	// Guarded by mu.
 	recordOn         bool                      // record the screen of new tasks
