@@ -34,7 +34,11 @@ func atSeconds(def int) int {
 // assistivetouchd's pid. PINKY_PROBE_WAIT (a duration) waits that long for
 // the person to plug the phone in, unlock it and turn AssistiveTouch on,
 // reading only the lock state and the processes meanwhile. PINKY_CONN
-// ("wifi") opens it over that connection, as TestDeviceCaptureWait.
+// ("wifi") opens it over that connection, as TestDeviceCaptureWait. The
+// session is its own, not testDevice's, so that TestMain presses nothing
+// afterwards: the tests press Home themselves, unless the phone locked, and
+// a wait that ends without AssistiveTouch leaves the phone as it was,
+// locked or in use for something else.
 func atDevice(t *testing.T, secs int) (context.Context, *Device, map[uint64]string, int) {
 	t.Helper()
 	id := os.Getenv("PINKY_DEVICE")
@@ -53,16 +57,11 @@ func atDevice(t *testing.T, secs int) (context.Context, *Device, map[uint64]stri
 			t.Fatal(err)
 		}
 	}
-	var d *Device
-	if conn != "" {
-		var err error
-		if d, err = Open(ctx, driver.Info{ID: id, Platform: driver.IOS, Connection: conn}); err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { d.Close() })
-	} else {
-		d = testDevice(t)
+	d, err := Open(ctx, driver.Info{ID: id, Platform: driver.IOS, Connection: conn})
+	if err != nil {
+		t.Fatal(err)
 	}
+	t.Cleanup(func() { d.Close() })
 	for until := time.Now().Add(wait); ; time.Sleep(2 * time.Second) {
 		locked, lerr := d.Locked(ctx)
 		if lerr == nil && !locked {
@@ -88,8 +87,8 @@ func atDevice(t *testing.T, secs int) (context.Context, *Device, map[uint64]stri
 // its button or open and close its menu by hand. Each change of its tree is
 // written to /tmp/pinky-ios-probe/assistivetouch.txt, with a screenshot
 // from each service and a frame of the video next to it (delete them
-// afterwards). It presses nothing but Home at the end, and never touches
-// the button or its menu.
+// afterwards). It presses nothing but Home at the end, unless the phone
+// locked, and never touches the button or its menu.
 func TestDeviceAssistiveTouchProbe(t *testing.T) {
 	secs := atSeconds(60)
 	ctx, d, procs, atPID := atDevice(t, secs)
@@ -149,7 +148,10 @@ func TestDeviceAssistiveTouchProbe(t *testing.T) {
 		}
 		time.Sleep(500 * time.Millisecond)
 	}
-	home(ctx, d)
+	// A locked phone is left as it is.
+	if locked, err := d.Locked(ctx); err == nil && !locked {
+		home(ctx, d)
+	}
 }
 
 // TestDeviceAssistiveTouchRead reads Calculator as the agent's reads do,
