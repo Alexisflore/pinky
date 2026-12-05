@@ -28,18 +28,28 @@ func atSeconds(def int) int {
 	return def
 }
 
+// atStartHold is how long atDevice waits for AssistiveTouch's button while
+// looks at a running assistivetouchd find neither it nor the menu.
+const atStartHold = time.Minute
+
 // atDevice opens the phone for a look at AssistiveTouch that takes secs,
 // once the phone is connected and unlocked and runs assistivetouchd. It
 // returns a context for the look, the phone, its processes and
 // assistivetouchd's pid. PINKY_PROBE_WAIT (a duration) waits that long for
 // the person to plug the phone in, unlock it and turn AssistiveTouch on,
-// reading only the lock state and the processes meanwhile. PINKY_CONN
-// ("wifi") opens it over that connection, as TestDeviceCaptureWait. The
-// session is its own, not testDevice's, so that TestMain presses nothing
-// afterwards: the tests press Home themselves, unless the phone locked, and
-// a wait that ends without AssistiveTouch leaves the phone as it was,
-// locked or in use for something else.
-func atDevice(t *testing.T, secs int) (context.Context, *Device, map[uint64]string, int) {
+// reading only the lock state and the processes meanwhile, and with shown
+// what assistivetouchd shows (atLookNow): launchd starts it on demand for
+// Switch Control's services too, so it may run with AssistiveTouch off.
+// With shown, a look that finds neither the button nor the menu holds the
+// start until one finds either, for up to atStartHold, after which it goes
+// ahead, as the look may be what is wrong; a look that cannot tell, as on a
+// phone that does not answer for assistivetouchd, does not hold it.
+// PINKY_CONN ("wifi") opens it over that connection, as
+// TestDeviceCaptureWait. The session is its own, not testDevice's, so that
+// TestMain presses nothing afterwards: the tests press Home themselves,
+// unless the phone locked, and a wait that ends without AssistiveTouch
+// leaves the phone as it was, locked or in use for something else.
+func atDevice(t *testing.T, secs int, shown bool) (context.Context, *Device, map[uint64]string, int) {
 	t.Helper()
 	id := os.Getenv("PINKY_DEVICE")
 	if id == "" {
@@ -62,23 +72,109 @@ func atDevice(t *testing.T, secs int) (context.Context, *Device, map[uint64]stri
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { d.Close() })
+	var (
+		looked int        // the assistivetouchd looked at
+		app    *axpObject // its element
+		held   time.Time  // since when looks at it found neither the button nor the menu
+	)
 	for until := time.Now().Add(wait); ; time.Sleep(2 * time.Second) {
+		pid := 0
+		var procs map[uint64]string
 		locked, lerr := d.Locked(ctx)
 		if lerr == nil && !locked {
-			procs, err := d.processPaths(ctx)
-			if err != nil {
+			if procs, err = d.processPaths(ctx); err != nil {
 				t.Fatal(err)
 			}
-			for pid, exe := range procs {
+			for p, exe := range procs {
 				if strings.HasSuffix(exe, assistiveTouchExe) {
-					return ctx, d, procs, int(pid)
+					pid = int(p)
 				}
 			}
 		}
+		if pid != looked {
+			looked, app, held = pid, nil, time.Time{}
+		}
+		if pid != 0 && !shown {
+			return ctx, d, procs, pid
+		}
+		if pid != 0 {
+			state, what := atLookNow(ctx, d, pid, &app)
+			switch {
+			case state != atLookOff:
+				t.Logf("assistivetouchd (process %d): %s", pid, what)
+				return ctx, d, procs, pid
+			case held.IsZero():
+				held = time.Now()
+				t.Logf("assistivetouchd (process %d) runs, but %s: waiting up to %v for AssistiveTouch's button", pid, what, atStartHold)
+			case time.Since(held) >= atStartHold:
+				t.Logf("assistivetouchd (process %d): looks found neither the button nor the menu for %v (%s): going ahead, as the look may be what is wrong", pid, atStartHold, what)
+				return ctx, d, procs, pid
+			}
+		}
 		if time.Now().After(until) {
-			t.Fatalf("locked %v (%v), or assistivetouchd is not running: unlock the phone and turn AssistiveTouch on first", locked, lerr)
+			t.Fatalf("locked %v (%v), or assistivetouchd is not running or shows nothing: unlock the phone and turn AssistiveTouch on first", locked, lerr)
 		}
 	}
+}
+
+// atLookState is what a look at assistivetouchd found.
+type atLookState int
+
+const (
+	atLookOn      atLookState = iota // its button or its menu shows
+	atLookOff                        // a complete walk found neither
+	atLookSilent                     // it left the request for its element unanswered
+	atLookUnknown                    // the look could not tell
+)
+
+// atLookNow looks at what assistivetouchd (process pid) shows, as a read
+// does, asking for its element first unless *app holds it, which it then
+// does. It returns what it found, and a line on it for the log.
+func atLookNow(ctx context.Context, d *Device, pid int, app **axpObject) (atLookState, string) {
+	rax, err := d.raxReady(ctx)
+	if err != nil {
+		return atLookUnknown, fmt.Sprintf("remoteAXService: %v", err)
+	}
+	if *app == nil {
+		t0 := time.Now()
+		// On its own deadline, as a read asks (prepareAssistiveTouch): a
+		// request cut short spoils the session as one left unanswered does.
+		c, cancel := context.WithTimeout(context.WithoutCancel(ctx), raxRequestTimeout+time.Second)
+		a, err := rax.appObject(c, pid)
+		cancel()
+		took := time.Since(t0)
+		if err != nil {
+			if ownFailure(rax.alive(), took) {
+				return atLookSilent, fmt.Sprintf("no element for it in %v: %v", took.Round(time.Millisecond), err)
+			}
+			return atLookUnknown, fmt.Sprintf("no element for it, the session broken: %v", err)
+		}
+		*app = a
+	}
+	c, cancel := context.WithTimeout(ctx, atLimits.Budget+2*raxRequestTimeout)
+	els, complete, err := rax.walkFrom(c, *app, atLimits, nil)
+	cancel()
+	if len(els) == 0 {
+		*app = nil
+		return atLookUnknown, fmt.Sprintf("its walk got no elements: %v", err)
+	}
+	si := d.screen()
+	scale, ok := atScale(els[0], si, si.Scale)
+	if !ok {
+		return atLookUnknown, fmt.Sprintf("its frame %gx%g is not the screen's", els[0].Frame.W, els[0].Frame.H)
+	}
+	kind, f := assistiveTouchShows(els, float64(si.Width)/scale, float64(si.Height)/scale)
+	switch {
+	case kind == atButton:
+		return atLookOn, fmt.Sprintf("its button shows, %gx%g points at %g,%g", f.W, f.H, f.X, f.Y)
+	case kind == atMenu:
+		return atLookOn, fmt.Sprintf("its menu shows, %gx%g points", f.W, f.H)
+	case kind == atNone && complete:
+		return atLookOff, fmt.Sprintf("neither its button nor its menu shows in its %d elements", len(els))
+	case kind == atNone:
+		return atLookUnknown, fmt.Sprintf("nothing in the %d elements read before its walk ended (%v)", len(els), err)
+	}
+	return atLookUnknown, fmt.Sprintf("something unknown shows, %gx%g points", f.W, f.H)
 }
 
 // TestDeviceAssistiveTouchProbe reads AssistiveTouch's elements through
@@ -91,7 +187,7 @@ func atDevice(t *testing.T, secs int) (context.Context, *Device, map[uint64]stri
 // locked, and never touches the button or its menu.
 func TestDeviceAssistiveTouchProbe(t *testing.T) {
 	secs := atSeconds(60)
-	ctx, d, procs, atPID := atDevice(t, secs)
+	ctx, d, procs, atPID := atDevice(t, secs, false)
 	w := probeOut(t, "assistivetouch.txt")
 	for pid, exe := range procs {
 		if strings.Contains(exe, "Assistive") || strings.Contains(exe, "AccessibilityUIServer") {
@@ -163,9 +259,10 @@ func TestDeviceAssistiveTouchProbe(t *testing.T) {
 // first reads with the button and with the menu go to
 // /tmp/pinky-ios-probe (delete them afterwards).
 //
-// Turn AssistiveTouch on by hand first, with its button away from the 7.
-// Meanwhile drag the button onto the 7's left half and leave it there for a
-// few seconds, then open its menu and close it again, by hand.
+// Turn AssistiveTouch on by hand first, with its button away from the 7:
+// Calculator opens once a look finds the button (atDevice). Meanwhile drag
+// the button onto the 7's left half and leave it there for a few seconds,
+// then open its menu and close it again, by hand.
 //
 // With PINKY_AT_TAP=1 it taps the part of the 7 the read gives, once: when
 // two reads in a row put the button at one place over part of the 7, the
@@ -178,7 +275,7 @@ func TestDeviceAssistiveTouchProbe(t *testing.T) {
 // at the end what AssistiveTouch's look adds to a read (atTiming).
 func TestDeviceAssistiveTouchRead(t *testing.T) {
 	secs := atSeconds(120)
-	ctx, d, _, atPID := atDevice(t, secs+120) // the reads, then atTiming's
+	ctx, d, _, atPID := atDevice(t, secs+120, true) // the reads, then atTiming's
 	t.Logf("AssistiveTouch is on (pid %d): opening Calculator", atPID)
 	if err := d.Launch(ctx, "com.apple.calculator"); err != nil {
 		t.Fatal(err)
