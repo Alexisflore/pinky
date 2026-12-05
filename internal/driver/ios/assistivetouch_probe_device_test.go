@@ -171,9 +171,12 @@ func TestDeviceAssistiveTouchProbe(t *testing.T) {
 // button. The next read must find the menu closed and a 7 more in the
 // display. It never touches the button or its menu, and presses Home at
 // the end unless the phone locked.
+//
+// It logs how long the reads took and how many listed AssistiveTouch, and
+// at the end what AssistiveTouch's look adds to a read (atTiming).
 func TestDeviceAssistiveTouchRead(t *testing.T) {
 	secs := atSeconds(120)
-	ctx, d, _, atPID := atDevice(t, secs)
+	ctx, d, _, atPID := atDevice(t, secs+120) // the reads, then atTiming's
 	t.Logf("AssistiveTouch is on (pid %d): opening Calculator", atPID)
 	if err := d.Launch(ctx, "com.apple.calculator"); err != nil {
 		t.Fatal(err)
@@ -191,10 +194,14 @@ func TestDeviceAssistiveTouchRead(t *testing.T) {
 		tapped bool
 		events int // events that said the menu is open
 		seen   = map[string]bool{}
+		times  []time.Duration // each read's, and its walk of the app's tree
+		walks  []time.Duration
+		listed int  // reads that listed AssistiveTouch's button or menu
+		locked bool // the phone locked while atTiming read
 	)
 	defer func() {
 		// A locked phone is left as it is.
-		if !r.locked() {
+		if !r.locked() && !locked {
 			home(ctx, d)
 		}
 	}()
@@ -209,6 +216,10 @@ func TestDeviceAssistiveTouchRead(t *testing.T) {
 		if r.locked() {
 			t.Logf("read %d: the phone is locked: stopping, and leaving it as it is", n)
 			break
+		}
+		times, walks = append(times, r.st.Total), append(walks, r.st.Walk)
+		if !r.button.Empty() || r.menu {
+			listed++
 		}
 		// The 7 is whole while the button is not beside it: a 7 cut by the
 		// button ends where the button begins.
@@ -280,6 +291,15 @@ func TestDeviceAssistiveTouchRead(t *testing.T) {
 		}
 	}
 	t.Logf("seen %v, menu events %d, tapped %v", seen, events, tapped)
+	if len(times) > 0 {
+		med, slowest := atMedianMax(times)
+		walk, _ := atMedianMax(walks)
+		t.Logf("%d reads with AssistiveTouch on, %d of them listed it: median %v (the app's walk %v), slowest %v",
+			len(times), listed, med.Round(time.Millisecond), walk.Round(time.Millisecond), slowest.Round(time.Millisecond))
+	}
+	if !r.locked() {
+		locked = atTiming(t, ctx, d, 8)
+	}
 	if !seen["button"] {
 		t.Error("no read listed AssistiveTouch's button")
 	}
@@ -338,6 +358,77 @@ func readAT(ctx context.Context, d *Device) (atRead, error) {
 }
 
 func (r atRead) locked() bool { return r.s != nil && r.s.Locked }
+
+// atTiming measures what AssistiveTouch's look adds to a read: n reads
+// with it and n with assistivetouchd left alone, as after atGiveUp
+// failures of its own, taking turns, each once no look is under way, as
+// for reads a few seconds apart. Left alone, a read does what it does with
+// AssistiveTouch off, but for listing the processes, which it does either
+// way. It logs the median and the slowest of each, and clears the failure
+// count again. It reports whether the phone locked meanwhile, and stops
+// then.
+func atTiming(t *testing.T, ctx context.Context, d *Device, n int) (locked bool) {
+	w := &d.at
+	alone := func(on bool) {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		if !on {
+			delete(w.fails, w.pid)
+			return
+		}
+		if w.fails == nil {
+			w.fails = map[int]int{}
+		}
+		w.fails[w.pid], w.failedAt = atGiveUp, time.Now()
+	}
+	defer alone(false)
+	var with, without, withWalk, withoutWalk []time.Duration
+	for i := range 2 * n {
+		w.mu.Lock()
+		running := w.running
+		w.mu.Unlock()
+		if running != nil {
+			select {
+			case <-running:
+			case <-time.After(atLimits.Budget + 2*raxRequestTimeout):
+			}
+		}
+		look := i%2 == 1
+		alone(!look)
+		time.Sleep(700 * time.Millisecond)
+		r, err := readAT(ctx, d)
+		switch {
+		case err != nil:
+			t.Logf("timing read %d: %v", i+1, err)
+			continue
+		case r.locked():
+			t.Logf("timing read %d: the phone is locked: stopping, and leaving it as it is", i+1)
+			return true
+		case look:
+			with, withWalk = append(with, r.st.Total), append(withWalk, r.st.Walk)
+		default:
+			without, withoutWalk = append(without, r.st.Total), append(withoutWalk, r.st.Walk)
+		}
+	}
+	ms := func(x time.Duration) time.Duration { return x.Round(time.Millisecond) }
+	wm, wx := atMedianMax(with)
+	om, ox := atMedianMax(without)
+	ww, _ := atMedianMax(withWalk)
+	ow, _ := atMedianMax(withoutWalk)
+	t.Logf("timing, taking turns: %d reads with AssistiveTouch's look, median %v (the app's walk %v), slowest %v; %d with assistivetouchd left alone, median %v (the app's walk %v), slowest %v; the look adds %v at the median",
+		len(with), ms(wm), ms(ww), ms(wx), len(without), ms(om), ms(ow), ms(ox), ms(wm-om))
+	return false
+}
+
+// atMedianMax returns the median of ds and the largest, 0 for none.
+func atMedianMax(ds []time.Duration) (median, largest time.Duration) {
+	if len(ds) == 0 {
+		return 0, 0
+	}
+	s := slices.Clone(ds)
+	slices.Sort(s)
+	return s[len(s)/2], s[len(s)-1]
+}
 
 // atDumpRead writes read n and the last look at assistivetouchd to w.
 func atDumpRead(w *os.File, d *Device, n int, r atRead) {
