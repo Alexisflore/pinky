@@ -2,6 +2,10 @@
 
 What changed for people in each release of Pinky, newest first. A version is the release's date in Asia/Shanghai and that day's count: 2026.1107.2 is the second release of 7 November 2026. Notes wait under "Unreleased" until the next release takes them; see [docs/RELEASING.md](docs/RELEASING.md).
 
+## Unreleased
+
+- On an iPhone over Wi-Fi, a screen read that comes a while after the last one no longer takes two seconds or more to get the screen's picture: Pinky now keeps the video's latest picture at hand. Thanks again @SamuelZ12 for the logs.
+
 ## 2026.1206.3 (2026-12-06)
 
 - On an iPhone showing a web page or the keyboard, screen reads no longer stop every 30 seconds or so to check the phone's processes. Thanks again @SamuelZ12 for reporting slow reads.
