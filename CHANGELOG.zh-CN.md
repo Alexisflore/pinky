@@ -2,7 +2,7 @@
 
 Pinky 每个版本给用户带来了哪些变化，最新的在最前面。版本号是发布当天的日期（Asia/Shanghai 时区）加上当天的序号：2026.1107.2 是 2026 年 11 月 7 日的第二个版本。还没发布的说明先放在“Unreleased”下面，由下一个版本带走。英文版见 [CHANGELOG.md](CHANGELOG.md)；发布流程见 [docs/RELEASING.md](docs/RELEASING.md)。
 
-## Unreleased
+## 2026.1206.2 (2026-12-06)
 
 - 在 Mac 上，手机设为韩语、俄语、泰语、阿拉伯语、越南语、法语、德语等语言时，从屏幕画面识别出的文字准确多了：只要你的 macOS 版本能识别这种语言，Pinky 就会先按手机自己的语言来识别。感谢 @waggunet 反馈。
 
