@@ -556,3 +556,119 @@ func TestProcessListConnectionLifetime(t *testing.T) {
 		t.Error("a connection was kept after the device closed")
 	}
 }
+
+// TestResolveAppTakesOldList: Launch finds an app by name in the list as
+// it is, an old one too, without waiting for the phone; the list is read
+// again in the background.
+func TestResolveAppTakesOldList(t *testing.T) {
+	f := newFakeBrowse()
+	d := oldDevice(f, oldApp)
+	got := make(chan string, 1)
+	go func() {
+		id, err := d.resolveApp(context.Background(), " old ")
+		if err != nil {
+			t.Error(err)
+		}
+		got <- id
+	}()
+	if id := receive(t, got, "finding the app"); id != oldApp.ID {
+		t.Errorf("found %q; want %q", id, oldApp.ID)
+	}
+	answer := f.next(t) // the background read, which Launch did not wait for
+	r := running(t, d.apps)
+	answer <- browseAnswer{list: listOf(oldApp)}
+	ended(t, r)
+}
+
+// TestResolveAppMissReadsList: an app the old list lacks (one installed
+// since) is looked for again in a list read now, which joins the read the
+// old list started; an app missing from a list that came within appRecheck
+// is not found, without the list read again.
+func TestResolveAppMissReadsList(t *testing.T) {
+	f := newFakeBrowse()
+	d := oldDevice(f, oldApp)
+	ctx := context.Background()
+	got := make(chan string, 1)
+	go func() {
+		id, err := d.resolveApp(ctx, newApp.Name)
+		if err != nil {
+			t.Error(err)
+		}
+		got <- id
+	}()
+	answer := f.next(t)
+	waits(t, got, "finding an app the old list lacks")
+	answer <- browseAnswer{list: listOf(oldApp, newApp)}
+	if id := receive(t, got, "finding the app"); id != newApp.ID {
+		t.Errorf("found %q; want the app installed since", id)
+	}
+	if _, err := d.resolveApp(ctx, "Missing"); !errors.Is(err, driver.ErrNotFound) {
+		t.Errorf("an app not on the phone: %v; want ErrNotFound", err)
+	}
+	if n := f.calls.Load(); n != 1 {
+		t.Errorf("the list was read %d times; want once", n)
+	}
+	// A list past appRecheck, though within appCacheTTL, is read again for
+	// an app it lacks.
+	d.apps.mu.Lock()
+	d.apps.at = time.Now().Add(-appRecheck - time.Second)
+	d.apps.mu.Unlock()
+	failed := make(chan error, 1)
+	go func() {
+		_, err := d.resolveApp(ctx, "Missing")
+		failed <- err
+	}()
+	f.next(t) <- browseAnswer{list: listOf(oldApp, newApp)}
+	if err := receive(t, failed, "looking for an app not on the phone"); !errors.Is(err, driver.ErrNotFound) {
+		t.Errorf("an app not on the phone: %v; want ErrNotFound", err)
+	}
+	if n := f.calls.Load(); n != 2 {
+		t.Errorf("the list was read %d times; want twice", n)
+	}
+}
+
+// TestResolveAppWaitsForFirstList: with no list yet, or after an install
+// dropped it, Launch waits for one.
+func TestResolveAppWaitsForFirstList(t *testing.T) {
+	f := newFakeBrowse()
+	d := oldDevice(f, oldApp)
+	d.appsChanged()
+	got := make(chan string, 1)
+	go func() {
+		id, _ := d.resolveApp(context.Background(), newApp.ID)
+		got <- id
+	}()
+	answer := f.next(t)
+	waits(t, got, "finding an app after an install")
+	answer <- browseAnswer{list: listOf(oldApp, newApp)}
+	if id := receive(t, got, "finding the app"); id != newApp.ID {
+		t.Errorf("found %q; want the app just installed", id)
+	}
+}
+
+func TestFindAppID(t *testing.T) {
+	apps := []driver.App{
+		{ID: "com.tencent.xin", Name: "微信", Aliases: []string{"WeChat"}},
+		{ID: "com.apple.Preferences", Name: "Settings", System: true},
+		{ID: "com.example.settings", Name: "com.apple.Preferences"}, // an id as a name loses to the id
+	}
+	for app, want := range map[string]string{
+		"com.apple.Preferences": "com.apple.Preferences",
+		"com.apple.preferences": "com.apple.Preferences",
+		"settings":              "com.apple.Preferences",
+		"微信":                    "com.tencent.xin",
+		"wechat":                "com.tencent.xin",
+		"Calculator":            "",
+	} {
+		if got, ok := findAppID(apps, app); got != want || ok != (want != "") {
+			t.Errorf("findAppID(%q) = %q, %v; want %q", app, got, ok, want)
+		}
+	}
+	w := &WDADevice{appsFn: func(context.Context) ([]driver.App, error) { return apps, nil }}
+	if id, err := w.resolveApp(context.Background(), "WeChat"); err != nil || id != "com.tencent.xin" {
+		t.Errorf("WebDriverAgent path: %q, %v", id, err)
+	}
+	if _, err := w.resolveApp(context.Background(), "Calculator"); !errors.Is(err, driver.ErrNotFound) {
+		t.Errorf("WebDriverAgent path, an app not on the phone: %v", err)
+	}
+}

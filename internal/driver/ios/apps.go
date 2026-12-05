@@ -659,23 +659,58 @@ func launchInput(id, link string) (map[string]any, error) {
 
 // resolveApp turns a bundle id or display name into a bundle id.
 func (d *Device) resolveApp(ctx context.Context, app string) (string, error) {
+	return d.appCache().resolve(ctx, app, d.readAppList)
+}
+
+// resolve turns a bundle id or display name into a bundle id, from the
+// list as it is: one older than appCacheTTL serves and is read again in
+// the background (serve). An app it lacks, which may have been installed
+// since, is looked for again in a list read now, unless the list came
+// within appRecheck. Only a catalog never read, or one an install or
+// uninstall dropped, is waited for first.
+func (c *appCatalog) resolve(ctx context.Context, app string, browse func() (appList, error)) (string, error) {
 	app = strings.TrimSpace(app)
 	if app == "" {
 		return "", fmt.Errorf("no app given: %w", driver.ErrNotFound)
 	}
-	apps, err := d.Apps(ctx)
-	if err != nil {
+	if ok, _ := c.serve(browse); !ok {
+		if _, err := c.await(ctx, appCacheTTL, browse); err != nil {
+			return "", err
+		}
+	}
+	if id, ok := c.appID(app); ok {
+		return id, nil
+	}
+	if _, err := c.await(ctx, appRecheck, browse); err != nil {
 		return "", err
 	}
-	for _, a := range apps {
-		if a.ID == app {
-			return a.ID, nil
-		}
-	}
-	for _, a := range apps {
-		if strings.EqualFold(a.Name, app) || strings.EqualFold(a.ID, app) {
-			return a.ID, nil
-		}
+	if id, ok := c.appID(app); ok {
+		return id, nil
 	}
 	return "", fmt.Errorf("app %q: %w", app, driver.ErrNotFound)
+}
+
+// appID finds an app in the catalog (findAppID).
+func (c *appCatalog) appID(app string) (string, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return findAppID(c.apps, app)
+}
+
+// findAppID finds an app by its bundle id, else by its name, an alias (the
+// bundle's own name where the home screen's differs) or its bundle id in
+// any case.
+func findAppID(apps []driver.App, app string) (string, bool) {
+	for _, a := range apps {
+		if a.ID == app {
+			return a.ID, true
+		}
+	}
+	for _, a := range apps {
+		if strings.EqualFold(a.Name, app) || strings.EqualFold(a.ID, app) ||
+			slices.ContainsFunc(a.Aliases, func(n string) bool { return strings.EqualFold(n, app) }) {
+			return a.ID, true
+		}
+	}
+	return "", false
 }

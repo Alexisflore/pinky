@@ -1143,32 +1143,28 @@ func (d *WDADevice) Launch(ctx context.Context, app string) error {
 	return nil
 }
 
-// resolveApp turns a display name into a bundle id through the app list.
-// Without one (WDA at a URL), the name is taken as a bundle id.
+// resolveApp turns a display name into a bundle id through the app list,
+// as on the CoreDevice path (appCatalog.resolve). Without one (WDA at a
+// URL), the name is taken as a bundle id.
 func (d *WDADevice) resolveApp(ctx context.Context, app string) (string, error) {
 	app = strings.TrimSpace(app)
 	if app == "" {
 		return "", fmt.Errorf("no app given: %w", driver.ErrNotFound)
 	}
-	if d.entry.DeviceID == 0 && d.appsFn == nil {
+	if d.appsFn != nil {
+		apps, err := d.appsFn(ctx)
+		if err != nil {
+			return "", err
+		}
+		if id, ok := findAppID(apps, app); ok {
+			return id, nil
+		}
+		return "", fmt.Errorf("app %q: %w", app, driver.ErrNotFound)
+	}
+	if d.entry.DeviceID == 0 {
 		return app, nil
 	}
-	apps, err := d.Apps(ctx)
-	if err != nil {
-		return "", err
-	}
-	for _, a := range apps {
-		if a.ID == app {
-			return a.ID, nil
-		}
-	}
-	for _, a := range apps {
-		if strings.EqualFold(a.Name, app) || strings.EqualFold(a.ID, app) ||
-			slices.ContainsFunc(a.Aliases, func(n string) bool { return strings.EqualFold(n, app) }) {
-			return a.ID, nil
-		}
-	}
-	return "", fmt.Errorf("app %q: %w", app, driver.ErrNotFound)
+	return d.appCache().resolve(ctx, app, d.readAppList)
 }
 
 // Apps implements driver.Device, through the installation proxy, or simctl
@@ -1180,20 +1176,30 @@ func (d *WDADevice) Apps(ctx context.Context) ([]driver.App, error) {
 	if d.entry.DeviceID == 0 {
 		return nil, fmt.Errorf("app list: %w", driver.ErrUnsupported)
 	}
-	d.appMu.Lock()
-	if d.apps == nil {
-		d.apps = &appCatalog{}
-	}
-	c := d.apps
-	d.appMu.Unlock()
+	c := d.appCache()
 	// One read at a time, and none kept that began before an install
 	// (appsChanged).
-	if _, err := c.await(ctx, appCacheTTL, func() (appList, error) { return browseApps(&link{base: d.entry}) }); err != nil {
+	if _, err := c.await(ctx, appCacheTTL, d.readAppList); err != nil {
 		return nil, err
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return append([]driver.App(nil), c.apps...), nil
+}
+
+// appCache returns the app catalog, empty until read.
+func (d *WDADevice) appCache() *appCatalog {
+	d.appMu.Lock()
+	defer d.appMu.Unlock()
+	if d.apps == nil {
+		d.apps = &appCatalog{}
+	}
+	return d.apps
+}
+
+// readAppList reads the app list from the phone, through usbmuxd.
+func (d *WDADevice) readAppList() (appList, error) {
+	return browseApps(&link{base: d.entry})
 }
 
 // Locked implements driver.LockReporter: whether the phone needs its
