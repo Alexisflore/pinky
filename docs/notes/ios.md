@@ -1527,6 +1527,8 @@ Run 2, the same day at 19:25: the same phone over Wi-Fi, Pinky.app quit, with ev
 - or at least `settleRepeatMin` (six) came, in a few sizes that came in the 250 ms before as well, with at least six frames there and none dropped (`repeats`: each window's sizes, sorted, fall into groups of sizes each within max(16 bytes, 1 %) of the next, no group wider than max(64 bytes, 2 %), at most half as many groups as frames, and every group of either window lies within max(16 bytes, 1 %) of a group of the other);
 - or no frame came for `settleIdle` (1 s), and an RTCP report came after the last one. Before, any 250 ms without a frame counted while the stream lived.
 
+While an agent works, the frames' pictures decide before the sizes when they tell (see "Settling by the picture", below).
+
 The frame log keeps the dropped frames (`frameMark.lost`) and now holds 600 to 1200 frames, at least 10 s. `TestSettleReplay` replays every trace of `testdata/settle` through `WaitSettle`'s 30 ms polls from 500 ms to 3 s, by the rule before and the rule now, and fails when the rule now ends a wait before a frame graded 2, or calls a screen live. Run 1, in milliseconds after the input went out:
 
 | Action | Picture moved | Before | Now |
@@ -1597,8 +1599,113 @@ It counts frames, not time, as over Wi-Fi they come in bunches. A tap that opens
 
 ### What could settle pages sooner
 
-The encoder's refinement looks like motion by size, so a new page waits 0.5–1.4 s after its picture stopped. Decoding the frames in the driver and comparing pictures, as the scratch tool did, would end that wait about 0.25 s after the picture stopped. The slices' QP is cheap to read and shows the descent, but motion ended during it, and the coasting list moved at QP 16, so it cannot end the wait on its own.
+The encoder's refinement looks like motion by size, so a new page waits 0.5–1.4 s after its picture stopped. The slices' QP is cheap to read and shows the descent, but motion ended during it, and the coasting list moved at QP 16, so it cannot end the wait on its own. Decoding the frames in the driver and comparing pictures, as the scratch tool did, now ends that wait about 0.6 s after the picture stopped (see "Settling by the picture"): not 0.25 s, as the picture pauses for up to 480 ms in the middle of what an action does.
 
 ### What `settle_ms` gains
 
 A read 1000 ms after a tap came after its motion in every trace of run 1 and after run 2's first tap on Back, so about 1000 is the lowest limit worth recommending: below it a read can come in the middle of what the tap did (one tap's picture started to move only 432 ms after it went out and moved until 777 ms). A tap that scrolls a list to its top moves longer (until 1492 ms in run 2). The next action still waits out the rest of the 3 s, or until the screen settles, before it reads the screen, so a lower `settle_ms` saves time only between calls made seconds apart. That probably explains much of the report's 2.0–2.4 s at 500: a call that comes soon after the one before waits for it first. After a tap or typing on a screen that changes all the time, `settle: live` now ends the wait from 1.5 s without lowering it.
+
+## Settling by the picture (GitHub issue #266, 2026-12-05)
+
+By sizes, a page's wait ends 0.5–1.4 s after its picture stopped (above): the encoder refines the still picture for that long, in frames whose sizes change as those of motion do. While an agent works, the iOS 27 driver now decodes the frames as they come, compares their pictures, and ends a wait once the pictures held still for 0.6 s; whenever they cannot tell, the sizes decide as before. In the replays of runs 1 and 2 the waits took 1452 ms on average instead of 1795 ms, and none ended before the picture stopped.
+
+### What decoding costs
+
+A scratch benchmark (not committed) fed made-up streams of the phone's size through `video.Decoder`, paced at 60 frames a second, on an M4 Pro: 1680 frames of 1136×2464 HEVC of a page of made-up text that scrolls and stops, encoded by VideoToolbox and by x265 (0.5 and 1.2 Mbit/s), and 600 frames of FFmpeg's test pattern (8 Mbit/s). Per frame of the scrolling page:
+
+| Decoder | CPU a frame | At 60 frames a second | From frame to picture |
+| --- | --- | --- | --- |
+| VideoToolbox (hardware), decoding, shrinking and comparing | 1.8 ms in Pinky and about 1.1 ms in the system's VideoToolbox service | about 17.5 % of a core | median 4.35 ms, 99th percentile 8.4 ms; up to 97 ms for the first frame |
+| FFmpeg's own (software, one thread), decoding alone or with a thumbnail | 4.25–4.89 ms | 25–29 % of a core | median 4.2–4.8 ms |
+
+The phone sends frames for 7–9 s after each change, so while an agent works the grader takes about a sixth of a core for those seconds, about 40 % of it in the VideoToolbox service, and its verdicts come 4–9 ms after their frames, against 30 ms between `WaitSettle`'s polls. The phone's own streams carry 4–5 Mbit/s, more than the scrolling page's, and software decoding costs more as the bit rate grows, so the grader decodes in hardware only.
+
+### The grader
+
+`picture.go`. `AgentWorking` starts a grader on the stream (`media.gradePictures`; `startStream` starts one on a new stream while an agent works) and stops it when the agent's work ends. It begins by asking the phone for a key frame. `finishAU` hands it each whole frame, with its number in the frame log (`frameMark.seq`) and the phone's time for it, through a queue of 64 that never holds up the receiver (`feedLocked`). In a goroutine of its own the grader decodes the frames with `video.Decoder` (one thread), reads each picture's luma plane through `Decoder.Luma` (additive, `internal/video/luma.go`), and shrinks it to the mean of each of its 8×8 blocks (`shrink`: 142×308 for the phone's 1136×2464, eight samples at a time in 64-bit words, video range mapped to full range). It compares that thumbnail
+
+- with the picture before it: the picture changed when more than 0.2 % of the thumbnail's pixels changed by more than 6 levels, or a square of 16×16 of them by more than 4 on average (`picDiff.moved`). These are the trace tool's thresholds, under which the frames that only refine a still picture never changed; what the tool graded 1 counts too, so a scroll bar fading out keeps a wait going. Its squares tile the thumbnail, the last of each row and column flush with the edge, where the trace tool's left the edges out, and its thumbnails are exact block means rather than FFmpeg's scaling;
+- with the picture at least 250 ms before it: the picture drifted when a square of 8×8 of them grew lighter or darker by more than 3 on average (`picDiff.drifted`), as a fade too slow for two pictures in a row to differ does. Refining sharpens edges and keeps a square's mean, but how far it moves the mean was never measured (the traces hold no pictures), so a drift only keeps the pictures from ending a wait.
+
+`pictureRun` turns that into a verdict on the frame's mark (`frameMark.pic`), in the phone's time:
+
+- `changed`: the picture changed from the one before;
+- `moved`: a picture changed or drifted within `pictureQuiet` (600 ms) before;
+- `held`: the pictures each compared with the one before for `pictureQuiet`, none changed, and this one drifted from none;
+- `unknown` otherwise. A frame the grader did not see, a picture with none before it to compare with, and a step of more than `pictureStep` (100 ms) in the phone's time from one frame to the next start the run over, as what the screen did meanwhile is unknown.
+
+The grader skips to the next key frame, which it asks for, when the decoder refuses a frame or a frame finds the queue full. It turns itself off, and logs why, without FFmpeg or a hardware decoder, when it cannot read a picture, the third time the queue is full, or when its pictures take more than `pictureBudget` (8 ms) on average, decoding included. It stays off until the agent's work ends or the stream starts again, and meanwhile the sizes decide alone, as they do for every frame whose picture is unknown. `TestDeviceSettleTrace` traces each verdict (`pic`, with its measures and how long after its frame it came) and why each wait ended (`settled`).
+
+### Ending a wait
+
+`settleView.pictureStill`, which `settleView.still` asks after the accessibility change, the key frame awaited and the frame on its way, and before the dropped frames and the sizes (`settle.go`). Among the frames of the last `settleQuiet` (250 ms):
+
+- one whose picture changed keeps the wait going, whatever the sizes say ("picture moved"), from the start of the wait;
+- when the newest is `held` and came within `pictureFresh` (50 ms), the wait lasted `pictureMin` (700 ms) and no app came up within `pictureLaunch` (2 s), the wait ends ("picture held still");
+- otherwise, as when the stream dropped one of them or the newest is not graded yet, they tell nothing, and the dropped frames and the sizes decide as before.
+
+**`pictureQuiet`, 600 ms rather than 250.** The picture pauses in the middle of what an action does. In the traces it held still for 451 ms between a page sliding back and the page refreshing its rows (run 2, tap Back #2, which scrolled the list to its top), for 414 ms in the back key's slide while the network held frames back (run 1), for 480 ms between the picture of how Clock last looked and its own (run 1), and for 1040 ms while Settings came up (run 2). Replayed with 250 ms, the waits took 1159 ms on average, but those of run 2's tap Back #2, run 1's launch of Clock and run 2's launch of Settings ended before the picture moved again; with `pictureLaunch` too, the tap on Back still did (1237 ms on average). The back key's would end early by the phone's clock, which the replays lack (below).
+
+**`pictureMin`, 700 ms.** An action's first moving frame came up to 466 ms after the input (525 ms after the launch of Clock, after frames had been dropped), and until then the screen before it holds still while the encoder refines its picture, which the sizes never take for still but the pictures would.
+
+**`pictureLaunch`, 2 s.** An app shows how it last looked until it is up, and that picture holds still for as long as the app takes to start: 1040 ms for Settings in run 2. Settling learns that an app came up when the phone answers Pinky's launch of it (`markLaunched`, in `startApp` and `launchLocale`) and when the audit daemon reports an app other than SpringBoard and the processes beside apps in the foreground (`axSession.noteApp`, `lastFronted`), as after a tap on its icon or on a link to it. Meanwhile the sizes decide: they keep changing while the encoder refines the still picture.
+
+### Replays
+
+`TestSettleReplay` replays every trace of `testdata/settle` by the sizes alone, as without the grader, and with the pictures graded as the grader would (`recordedTrace.graded`): a picture changed when the trace tool graded it 1 or 2; its verdict is ready 5 ms after its frame came and after the picture before (`replayCost`); a frame's time on the phone is when it came, so a pause of the network starts the run over where the phone's clock would not; and no picture drifts, as the traces cannot tell. The launches start `pictureLaunch` as the input goes out. It fails when a wait ends before the picture moved again, or ends by the pictures with a change in the `pictureQuiet` before. In milliseconds after the input went out, up to the gateway's 3 s:
+
+| Action | Picture moved until | By sizes | With pictures | Ended by |
+| --- | --- | --- | --- | --- |
+| Run 1: launch Settings | – | 500 | 500 | one size |
+| tap General #1 | 861 | 1910 | 1520 | picture |
+| tap Back #1 | 690 | 1730 | 1310 | picture |
+| tap General #2 | 720 | 2270 | 1340 | picture |
+| tap Back #2 | 727 | 1400 | 1400 | one size |
+| tap General #3 | 777 | 1550 | 1430 | picture |
+| back key | 1448 | 1700 | 1700 | one size |
+| swipe up | 3484 | timeout | timeout | |
+| swipe down | 279 | 1820 | 920 | picture |
+| drag 80 px, 800 ms | – | 590 | 590 | one size |
+| drag 200 px, 1 s | – | 980 | 770 | picture |
+| swipe down again | – | 1640 | 740 | picture |
+| Home | 1328 | timeout | 2030 | picture |
+| launch Clock | 1804 | 2600 | 2450 | picture |
+| Home again | 1142 | 2720 | 1790 | picture |
+| Run 2: launch Settings | 1842 | 2180 | 2180 | one size |
+| tap General #1 (the title) | – | 500 | 500 | one size |
+| tap Back #1 | 774 | 2030 | 1400 | picture |
+| tap General #2 (the title) | – | 500 | 500 | one size |
+| tap Back #2 (scrolled to the top) | 1492 | 2420 | 2420 | one size |
+| swipe up | 2316 | timeout | 2960 | picture |
+| swipe down | 2256 | timeout | 2900 | picture |
+| drag 80 px, 800 ms | – | 650 | 650 | one size |
+| drag 200 px, 1 s | – | 1790 | 710 | picture |
+| drag 120 px, 600 ms, lifted while moving | 55 | 1040 | 710 | picture |
+| swipe down again | 702 | 2150 | 1340 | picture |
+| Mean | | 1795 | 1452 | |
+
+The pictures ended 16 of the 26 waits. A tap that opened or closed a page now ends 0.62–0.67 s after its picture stopped, where by sizes it ended 0.67–1.55 s after; run 2's tap Back #2 changed a little again at 1836 ms, and the sizes ended it first. The swipes of run 2 ended 0.64 s after their lists stopped, where they waited the limit (run 1's swipe up coasted past it), Home 0.65–0.70 s after the picture stopped, where it waited the limit or until 2720 ms, and the slow drags 0.7–0.8 s after the input. Waits the sizes end first, such as those of taps that changed nothing, end as before.
+
+Other choices, replayed the same way:
+
+| `pictureQuiet` | `pictureMin` | `pictureLaunch` | Mean wait | Ended before the picture moved again |
+| --- | --- | --- | --- | --- |
+| 250 ms | 700 ms | – | 1159 ms | run 1's launch of Clock, run 2's launch of Settings and tap Back #2 |
+| 250 ms | 1650 ms | – | 1557 ms | none |
+| 500 ms | 700 ms | – | 1358 ms | run 2's launch of Settings (at 1100 ms; it moved again at 1616 ms) |
+| 600 ms | 700 ms | – | 1414 ms | run 2's launch of Settings (at 1190 ms) |
+| 1100 ms | 700 ms | – | 1679 ms | none |
+| 250 ms | 700 ms | 2 s | 1237 ms | run 2's tap Back #2 |
+| 600 ms | 700 ms | 2 s | 1452 ms | none |
+
+Waiting out launches in other ways, with a `pictureQuiet` of 500 or 600 ms and, for launches only, a `pictureMin` of 1650–1700 ms or the sizes alone, also ended none early, at 1391–1439 ms on average. `pictureLaunch` also covers launches Pinky did not make, when the audit daemon reports them, and 600 ms rather than 500 covers Clock's pause of 480 ms when it does not.
+
+`TestGradePictures` runs the grader on a stream FFmpeg encodes in real time (H.264, 256×512 at 30 frames a second, decoded in software through the test hook `pictureSoftware`): a square that moves for 0.5 s and holds still for a second, then the background fading lighter by 2 levels a frame for 0.5 s, which no two pictures in a row show, then still again. Pictures change while the square moves and not after, hold still 0.6 s after it stopped, and do not hold still during the fade or within 0.6 s after it, nor within 0.6 s after any change. `TestPictureRun`, `TestPictureStill`, `TestSettleViewLaunched`, `TestShrink` and `TestDiff` check the parts. `TestSettleLive` replays its video with the pictures graded: still live at 1520 ms, as every picture changes.
+
+### Limits and not checked
+
+- Not run on a phone: on 2026-12-05 the iPhone 13 mini was connected neither by cable nor over Wi-Fi. `TestDeviceSettleTrace` now runs as an agent would (`AgentWorking`) and traces the verdicts, so a run would show the grader on the phone's own stream: hardware decoding in the driver, the phone's clock across the network's pauses, whether refining moves the mean of a square by more than `driftMean` (it would only hold waits up), and when the audit daemon reports an app that a tap brought up.
+- A launch Pinky did not make, while the audit daemon's session is closed (it opens for reads, `axReady`) or before its report comes, waits like any action: `pictureQuiet` covers pauses of up to 600 ms, such as Clock's 480 ms.
+- An app that shows a still picture for more than about 2 s after it came up, before its own, can end the wait before it is up, as the sizes could before. The gateway's `awaitTree` waits on when the tree is sparse; settling again when a tap changed the app in front would be the gateway's to do.
+- A scroll bar fades out 0.9–1.3 s after a list stops or a slow drag ends, mostly after the wait ended, as by sizes.
+- iPhones below iOS 27 and Android settle as before.

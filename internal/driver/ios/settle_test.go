@@ -3,6 +3,7 @@ package ios
 import (
 	"bufio"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -162,13 +163,18 @@ func readSettleTrace(t *testing.T, path string) recordedTrace {
 }
 
 // view is what WaitSettle would have read ms after the input went out, with
-// the frames that came after from. The trace has no RTP packets, so no frame
-// is ever on its way.
-func (tr recordedTrace) view(base time.Time, ms int, from time.Time) settleView {
+// the frames that came after from, and with the verdicts pics gives their
+// pictures (graded) once ready, when set. The wait began as the input went
+// out, and when the action launched an app, the phone had just answered the
+// launch. The trace has no RTP packets, so no frame is ever on its way.
+func (tr recordedTrace) view(base time.Time, ms int, from time.Time, pics []tracePic) settleView {
 	now := base.Add(time.Duration(ms) * time.Millisecond)
-	v := settleView{now: now}
+	v := settleView{now: now, start: base}
+	if strings.Contains(tr.name, "-launch-") {
+		v.launched = base
+	}
 	var last time.Time
-	for _, e := range tr.events {
+	for i, e := range tr.events {
 		if e.ms > ms {
 			break
 		}
@@ -182,7 +188,11 @@ func (tr recordedTrace) view(base time.Time, ms int, from time.Time) settleView 
 			}
 			v.lastMark, v.lastRTP = at, at.Add(-time.Millisecond)
 			if at.After(from) {
-				v.marks = append(v.marks, frameMark{at: at, size: e.size, key: e.key, lost: e.kind == "d"})
+				f := frameMark{at: at, size: e.size, key: e.key, lost: e.kind == "d"}
+				if pics != nil && pics[i].ready <= now.Sub(base) {
+					f.pic = pics[i].v
+				}
+				v.marks = append(v.marks, f)
 			}
 		case "r":
 			v.lastRTCP = at
@@ -197,10 +207,11 @@ func (tr recordedTrace) view(base time.Time, ms int, from time.Time) settleView 
 
 // replay replays WaitSettle from the moment the input went out, deciding at
 // each poll by rule (settleView.decide, or oldRule), with since the moment
-// the action began when live is set: how the wait would have ended, and
-// when in milliseconds after the input went out (the limit when it timed
-// out).
-func (tr recordedTrace) replay(limit int, live bool, rule func(settleView, time.Duration, time.Time) (driver.Settle, bool)) (int, driver.Settle) {
+// the action began when live is set, and with the grader's verdicts pics
+// when set (graded): how the wait would have ended, when in milliseconds
+// after the input went out (the limit when it timed out), and what showed
+// it (settleView.still's reason, or "live").
+func (tr recordedTrace) replay(limit int, live bool, rule func(settleView, time.Duration, time.Time) (driver.Settle, bool), pics []tracePic) (int, driver.Settle, string) {
 	base := time.Unix(1e9, 0)
 	var since time.Time
 	if live {
@@ -208,11 +219,63 @@ func (tr recordedTrace) replay(limit int, live bool, rule func(settleView, time.
 	}
 	for ms := int(settleMin / time.Millisecond); ms <= limit; ms += 30 {
 		now := base.Add(time.Duration(ms) * time.Millisecond)
-		if st, ok := rule(tr.view(base, ms, viewFrom(now, since)), time.Duration(ms)*time.Millisecond, since); ok {
-			return ms, st
+		v := tr.view(base, ms, viewFrom(now, since), pics)
+		if st, ok := rule(v, time.Duration(ms)*time.Millisecond, since); ok {
+			why := "live"
+			if st == driver.Settled {
+				_, why = v.still()
+			}
+			return ms, st, why
 		}
 	}
-	return limit, driver.SettleTimeout
+	return limit, driver.SettleTimeout, ""
+}
+
+// replayCost is how long the grader takes a picture in the replays:
+// decoding, shrinking and comparing one took 4.4 ms at the median on an M4
+// Pro (docs/notes/ios.md, "Settling by the picture"). Pictures that come
+// together wait for each other.
+const replayCost = 5 * time.Millisecond
+
+// tracePic is the grader's verdict on a frame's picture in a replay, and
+// when it was ready, after the input went out.
+type tracePic struct {
+	v     picVerdict
+	ready time.Duration
+}
+
+// graded grades the trace's frames as the grader would (pictureRun) by the
+// trace decoder's levels: a picture that changed at all (level 1 or 2)
+// changed by the grader's rule (picDiff.moved), which is the decoder's. The
+// first picture, and the first after frames the stream dropped, compare
+// with none. Each frame's time on the phone is when it came, so a pause of
+// the network breaks the run of pictures that compare (pictureStep) where
+// the phone's clock would not, and no picture drifts, as the traces do not
+// tell. It returns a verdict for each event: picUnknown for all but frames.
+func (tr recordedTrace) graded() []tracePic {
+	pics := make([]tracePic, len(tr.events))
+	var (
+		run      pictureRun
+		seq, got uint64 // the last frame's number, and the last graded one's
+		free     = time.Duration(math.MinInt64)
+	)
+	for i, e := range tr.events {
+		switch e.kind {
+		case "d":
+			seq++
+		case "f":
+			seq++
+			at := time.Duration(e.ms) * time.Millisecond
+			prev := cmpUnknown
+			if got != 0 && got+1 == seq {
+				prev = cmpOf(e.change > 0)
+			}
+			got = seq
+			free = max(free, at) + replayCost
+			pics[i] = tracePic{run.next(seq, at, prev, cmpSame), free}
+		}
+	}
+	return pics
 }
 
 // lastMove is when the decoded picture last moved after the input went
@@ -254,33 +317,70 @@ func outcome(ms int, st driver.Settle) string {
 }
 
 // TestSettleReplay replays the traces of testdata/settle, recorded on real
-// phones, through WaitSettle's polling, up to the gateway's 3 s: the rule
-// must never call the picture still while it moves, and none of those
-// screens changes all the time.
+// phones, through WaitSettle's polling, up to the gateway's 3 s, by the
+// frames' sizes alone (as without the grader) and with their pictures
+// graded as the grader would (graded): neither may call the picture still
+// while it moves, and none of those screens changes all the time. With the
+// pictures, the waits must end sooner on the whole, and one that ends
+// because the picture held still must find no change in the pictureQuiet
+// before. It logs when each wait ends, by the rule before GitHub issue #266
+// too, and when the picture changed a little after a wait ended, as a
+// scroll bar fades a second after a list stops.
 func TestSettleReplay(t *testing.T) {
 	paths, err := filepath.Glob("testdata/settle/*/*.txt")
 	if err != nil || len(paths) == 0 {
 		t.Fatalf("no traces: %v", err)
 	}
 	var b strings.Builder
+	fmt.Fprintf(&b, "%-32s %17s  %7s  %7s  %8s\n", "", "", "old", "sizes", "pictures")
+	sizes, pictures := 0, 0
 	for _, p := range paths {
 		tr := readSettleTrace(t, p)
-		old, ost := tr.replay(3000, false, oldRule)
-		got, st := tr.replay(3000, true, settleView.decide)
-		fmt.Fprintf(&b, "%-32s moved until %5d  old %7s  new %7s\n", tr.name, tr.lastMove(), outcome(old, ost), outcome(got, st))
-		switch st {
-		case driver.SettleLive:
-			t.Errorf("%s: live at %d ms", tr.name, got)
-		case driver.Settled:
+		old, ost, _ := tr.replay(3000, false, oldRule, nil)
+		sz, sst, _ := tr.replay(3000, true, settleView.decide, nil)
+		pic, pst, why := tr.replay(3000, true, settleView.decide, tr.graded())
+		sizes, pictures = sizes+sz, pictures+pic
+		note := why
+		for _, e := range tr.events {
+			if e.kind == "f" && e.change == 1 && e.ms > pic && pst == driver.Settled {
+				note += fmt.Sprintf("; changed a little at %d ms", e.ms)
+				break
+			}
+		}
+		fmt.Fprintf(&b, "%-32s moved until %5d  %7s  %7s  %8s  %s\n", tr.name, tr.lastMove(), outcome(old, ost), outcome(sz, sst), outcome(pic, pst), note)
+		tr.checkSettled(t, "by sizes", sz, sst)
+		tr.checkSettled(t, "with pictures", pic, pst)
+		if why == "picture held still" {
 			for _, e := range tr.events {
-				if e.kind == "f" && e.change == 2 && e.ms > got {
-					t.Errorf("%s: still at %d ms, but the picture moved at %d ms", tr.name, got, e.ms)
+				if e.kind == "f" && e.change > 0 && e.ms > pic-int(pictureQuiet/time.Millisecond) && e.ms <= pic {
+					t.Errorf("%s: the picture held still at %d ms, but it changed at %d ms", tr.name, pic, e.ms)
 					break
 				}
 			}
 		}
 	}
+	fmt.Fprintf(&b, "mean wait: by sizes %d ms, with pictures %d ms\n", sizes/len(paths), pictures/len(paths))
 	t.Log("\n" + b.String())
+	if pictures >= sizes {
+		t.Errorf("with pictures the waits took %d ms in all, by sizes alone %d ms", pictures, sizes)
+	}
+}
+
+// checkSettled fails a replayed wait that called the screen live, or still
+// before the picture moved again.
+func (tr recordedTrace) checkSettled(t *testing.T, rule string, ms int, st driver.Settle) {
+	t.Helper()
+	switch st {
+	case driver.SettleLive:
+		t.Errorf("%s: %s: live at %d ms", tr.name, rule, ms)
+	case driver.Settled:
+		for _, e := range tr.events {
+			if e.kind == "f" && e.change == 2 && e.ms > ms {
+				t.Errorf("%s: %s: still at %d ms, but the picture moved at %d ms", tr.name, rule, ms, e.ms)
+				return
+			}
+		}
+	}
 }
 
 // TestSettleLive replays made-up traces of a screen that changes all the
@@ -367,8 +467,35 @@ func TestSettleLive(t *testing.T) {
 		{"frames held back for 280 ms", video(within(900, 1180, func(e traceEvent) []traceEvent { e.ms = 1180; return []traceEvent{e} })), true, driver.SettleLive, 1500, 1530},
 	}
 	for _, c := range cases {
-		ms, st := c.tr.replay(3000, c.live, settleView.decide)
+		ms, st, _ := c.tr.replay(3000, c.live, settleView.decide, nil)
 		t.Logf("%-48s %s", c.name, outcome(ms, st))
+		if st != c.want || ms < c.from || ms > c.to {
+			t.Errorf("%s: %s, want %s between %d and %d ms", c.name, outcome(ms, st), outcome(c.from, c.want), c.from, c.to)
+		}
+	}
+
+	// With the grader's verdicts: every picture of a video changes, which
+	// keeps still from calling it still but not live from calling it live,
+	// and a tap that pauses it ends the wait no later than by sizes.
+	changing := func(e traceEvent) []traceEvent { e.change = 2; return []traceEvent{e} }
+	paused := video(func(e traceEvent) []traceEvent {
+		if e.ms > 300 {
+			e.size = 1372
+			return []traceEvent{e}
+		}
+		return changing(e)
+	})
+	for _, c := range []struct {
+		name     string
+		tr       recordedTrace
+		want     driver.Settle
+		from, to int
+	}{
+		{"a video, graded", video(changing), driver.SettleLive, 1500, 1530},
+		{"a tap that pauses the video, graded", paused, driver.Settled, 560, 560},
+	} {
+		ms, st, why := c.tr.replay(3000, true, settleView.decide, c.tr.graded())
+		t.Logf("%-48s %s (%s)", c.name, outcome(ms, st), why)
 		if st != c.want || ms < c.from || ms > c.to {
 			t.Errorf("%s: %s, want %s between %d and %d ms", c.name, outcome(ms, st), outcome(c.from, c.want), c.from, c.to)
 		}

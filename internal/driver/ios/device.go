@@ -84,8 +84,9 @@ type Device struct {
 	echo        map[string]*echoCount // what input did on each display, by key (multiinput.go)
 	hidProbed   bool                  // the HID services were asked for once (probeHIDServices)
 
-	lastInput atomic.Int64 // unix nanos of the last input or launch Pinky sent
-	lastShot  atomic.Int64 // unix nanos of the last screenshot the phone gave
+	lastInput  atomic.Int64 // unix nanos of the last input or launch Pinky sent
+	lastLaunch atomic.Int64 // unix nanos of when the phone last answered a launch Pinky sent (markLaunched)
+	lastShot   atomic.Int64 // unix nanos of the last screenshot the phone gave
 
 	// stuck follows reads that find the accessibility daemon not answering
 	// (axstuck.go).
@@ -378,6 +379,9 @@ func (d *Device) startStream(ctx context.Context) error {
 		return fmt.Errorf("device closed: %w", driver.ErrOffline)
 	}
 	d.m, d.hid = m, h
+	if d.working.Load() {
+		m.gradePictures(true)
+	}
 	d.inputAt = m.started.Add(inputSettle)
 	d.streamedLocked(want, m.display, pw, ph)
 	m.setTurn(d.scr.turn())
@@ -933,6 +937,11 @@ func (d *Device) waitInput(ctx context.Context) (*hidSession, error) {
 
 // markInput records that Pinky is about to change the screen.
 func (d *Device) markInput() { d.lastInput.Store(time.Now().UnixNano()) }
+
+// markLaunched records that the phone answered a launch of an app, or
+// failed to: until the app is up, the screen shows how the app last looked,
+// which its picture cannot tell from the app at rest (pictureLaunch).
+func (d *Device) markLaunched() { d.lastLaunch.Store(time.Now().UnixNano()) }
 
 // lastInputAt is when Pinky last sent input or launched an app.
 func (d *Device) lastInputAt() time.Time {

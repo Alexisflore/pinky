@@ -14,7 +14,8 @@ import (
 // next change. A frame's size says how much changed: a still picture makes
 // frames of one size, or of a few sizes that come back in turn while the
 // encoder refreshes it; motion, and the encoder refining a picture that has
-// just stopped, make new sizes.
+// just stopped, make new sizes. While an agent works, the frames' pictures
+// tell a picture the encoder refines from one that moves (picture.go).
 const (
 	// settleQuiet is how long the picture must have held still.
 	settleQuiet = 250 * time.Millisecond
@@ -74,7 +75,16 @@ func (d *Device) WaitSettle(ctx context.Context, limit time.Duration, since time
 		}
 		now := time.Now()
 		if waited := now.Sub(start); waited >= settleMin {
-			if st, ok := d.settleView(m, now, viewFrom(now, since)).decide(waited, since); ok {
+			v := d.settleView(m, now, viewFrom(now, since))
+			v.start = start
+			if st, ok := v.decide(waited, since); ok {
+				traceSettle("settled", now, func() string {
+					if st == driver.SettleLive {
+						return "live"
+					}
+					_, why := v.still()
+					return why
+				})
 				return st, nil
 			}
 		}
@@ -123,6 +133,10 @@ func (d *Device) settleView(m *media, now, from time.Time) settleView {
 	d.svcMu.Unlock()
 	if ax != nil {
 		v.axAt = ax.lastChange()
+		v.launched = ax.lastFronted()
+	}
+	if n := d.lastLaunch.Load(); n != 0 && time.Unix(0, n).After(v.launched) {
+		v.launched = time.Unix(0, n)
 	}
 	return v
 }
@@ -130,6 +144,8 @@ func (d *Device) settleView(m *media, now, from time.Time) settleView {
 // settleView is what settling reads of the stream at one moment.
 type settleView struct {
 	now      time.Time
+	start    time.Time   // when the wait began; zero: long before now
+	launched time.Time   // when an app last came up (pictureLaunch); zero when none did
 	marks    []frameMark // the frames of the last moments, dropped ones too, oldest first
 	lastMark time.Time   // when the newest frame came, dropped or not; zero before any
 	lastRTP  time.Time   // when the newest video packet came
@@ -144,7 +160,8 @@ type settleView struct {
 // no accessibility change came, the stream dropped no frame and waits for
 // no key frame, no frame is on its way, and
 //
-//   - at least three frames came, all of about one size (the encoder's
+//   - the frames' pictures held still (pictureStill), when they tell;
+//   - or at least three frames came, all of about one size (the encoder's
 //     padding and rate control vary it by up to 2% or 64 bytes);
 //   - or at least settleRepeatMin came, of a few sizes that came in the
 //     settleQuiet before too (repeats): the encoder refreshes some still
@@ -153,7 +170,8 @@ type settleView struct {
 //     one (idle).
 //
 // Frames that pause while the picture moves, as they do over Wi-Fi, or
-// that the stream dropped after losing packets, never count as still.
+// that the stream dropped after losing packets, never count as still, nor
+// do frames whose pictures moved, whatever their sizes.
 func (v settleView) still() (bool, string) {
 	from := v.now.Add(-settleQuiet)
 	if v.axAt.After(from) {
@@ -165,6 +183,9 @@ func (v settleView) still() (bool, string) {
 	}
 	if v.lastRTP.After(v.lastMark) && v.lastRTP.After(from) {
 		return false, "frame on its way"
+	}
+	if still, why, ok := v.pictureStill(from); ok {
+		return still, why
 	}
 	cur, lost := framesIn(v.marks, from, v.now)
 	if lost {

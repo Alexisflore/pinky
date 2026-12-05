@@ -11,8 +11,10 @@ import (
 // could watch besides the frames: the audit daemon's notifications ("ax"),
 // remoteAXService's notifications ("rax-note") and the trees it pushes
 // ("rax-tree"), and what the stream lost: video packets ("loss") and the
-// frames it dropped for them ("drop"). Only measurements set it
-// (settle_trace_device_test.go); unset, it costs one atomic load per event.
+// frames it dropped for them ("drop"). It also receives the grader's
+// verdict on each frame's picture ("pic", picture.go) and why a wait ended
+// ("settled"). Only measurements set it (settle_trace_device_test.go);
+// unset, it costs one atomic load per event.
 type settleTracer func(kind string, at time.Time, detail string)
 
 var settleTrace atomic.Pointer[settleTracer]

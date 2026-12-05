@@ -280,7 +280,9 @@ func (d *Device) launchLocale(ctx context.Context, app string, loc driver.Locale
 	defer svc.Close()
 	c, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	if _, err := svc.invokeRepeatable(c, featureLaunchApplication, "", input); err != nil {
+	_, err = svc.invokeRepeatable(c, featureLaunchApplication, "", input)
+	d.markLaunched()
+	if err != nil {
 		return fmt.Errorf("launch %s: %w", id, err)
 	}
 	return nil

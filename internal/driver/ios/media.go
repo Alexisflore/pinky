@@ -109,6 +109,8 @@ type media struct {
 	ready    chan struct{}
 	isReady  bool
 	frameLog []frameMark // recent frames, for settle detection and stats
+	frameSeq uint64      // the number of the last frame marked (markLocked)
+	grader   *grader     // grades the frames' pictures while an agent works (gradePictures), or nil
 	exts     [][]byte    // RTP header extensions seen (noteExt)
 
 	turn    atomic.Int32 // the interface's turn from the display's frame, for packets (setTurn)
@@ -141,14 +143,17 @@ type frameCounts struct {
 	units   int // access units
 }
 
-// frameMark is a frame as settling sees it: when it came and how big it
-// was. A lost one is a frame the stream dropped, because it lost packets or
-// came while the stream waited for a key frame: what it showed is unknown.
+// frameMark is a frame as settling sees it: when it came, how big it was,
+// and what its picture showed, once graded (picture.go). A lost one is a
+// frame the stream dropped, because it lost packets or came while the
+// stream waited for a key frame: what it showed is unknown.
 type frameMark struct {
 	at   time.Time
 	size int
 	key  bool
 	lost bool
+	seq  uint64     // its number in the stream, from 1 (markLocked)
+	pic  picVerdict // what its picture showed
 }
 
 // mediaStats are counters since the stream started.
@@ -293,6 +298,10 @@ func (m *media) close() {
 		}
 	}
 	m.subs = map[*subscriber]struct{}{}
+	if g := m.grader; g != nil {
+		m.grader = nil
+		close(g.ch)
+	}
 	m.mu.Unlock()
 }
 
@@ -607,13 +616,19 @@ func (m *media) finishAU() {
 			s.needKey = true
 		}
 	}
+	if g := m.grader; g != nil {
+		m.feedLocked(g, gradeUnit{seq: m.frameSeq, at: now, pts: pts, data: data, cfg: cfgData, key: key})
+	}
 	m.mu.Unlock()
 }
 
 // markLocked notes a frame in frameLog, which keeps the last 600 to 1200,
 // at 60 frames a second at least 10 s: settling looks back from the end of
-// an action's wait to liveBefore before its input (m.mu held).
+// an action's wait to liveBefore before its input. It numbers the frames in
+// a row, so that the grader finds a frame's mark by its number (m.mu held).
 func (m *media) markLocked(f frameMark) {
+	m.frameSeq++
+	f.seq = m.frameSeq
 	m.frameLog = append(m.frameLog, f)
 	if len(m.frameLog) > 1200 {
 		m.frameLog = append(m.frameLog[:0], m.frameLog[len(m.frameLog)-600:]...)

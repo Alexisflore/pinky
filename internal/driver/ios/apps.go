@@ -402,6 +402,7 @@ func (d *Device) startApp(ctx context.Context, id, link string) error {
 		invoke = svc.invoke
 	}
 	out, err := invoke(c, featureLaunchApplication, "", input)
+	d.markLaunched()
 	if err != nil {
 		return fmt.Errorf("launch %s: %w", id, err)
 	}

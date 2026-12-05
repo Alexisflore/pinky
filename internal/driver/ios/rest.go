@@ -46,12 +46,18 @@ const restIdle = 90 * time.Second
 const wakeTimeout = 20 * time.Second
 
 // AgentWorking implements driver.WorkWatcher: while an agent works on the
-// phone it never rests.
+// phone it never rests, and settling reads the stream's pictures too
+// (picture.go), which startStream has a new stream grade from its start.
 func (d *Device) AgentWorking(on bool) {
 	d.working.Store(on)
 	if on {
 		d.markUsed()
 	}
+	d.mu.Lock()
+	if d.m != nil {
+		d.m.gradePictures(on)
+	}
+	d.mu.Unlock()
 }
 
 // markUsed records a use of the phone's tunnel.

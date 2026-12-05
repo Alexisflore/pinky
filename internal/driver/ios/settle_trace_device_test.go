@@ -24,8 +24,10 @@ import (
 // actions (GitHub issue #266): every frame of the display stream as it
 // arrives (its size, whether it is a key frame, the phone's own time for
 // it), the audit daemon's notifications, and remoteAXService's
-// notifications and pushed trees; and after each action how long
-// WaitSettle took and how it ended, asked as the gateway asks. It writes them
+// notifications and pushed trees, and the grader's verdict on each frame's
+// picture, graded as while an agent works (picture.go); and after each
+// action how long WaitSettle took, how it ended and why, asked as the
+// gateway asks. It writes them
 // to /tmp/pinky-settle/<time>/ with the stream itself (stream.hevc), which a
 // decoder turns into pictures to tell when the screen really stopped
 // moving. The files hold the screen's content: delete them when done.
@@ -56,6 +58,10 @@ func TestDeviceSettleTrace(t *testing.T) {
 	if locked, err := d.Locked(ctx); err != nil || locked {
 		t.Fatalf("locked %v (%v): not touching the phone", locked, err)
 	}
+	// As while an agent works: the phone never rests, and settling grades
+	// the stream's pictures.
+	d.AgentWorking(true)
+	defer d.AgentWorking(false)
 	dir := filepath.Join("/tmp/pinky-settle", time.Now().Format("150405"))
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
