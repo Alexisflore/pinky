@@ -2,7 +2,7 @@
 
 Pinky 每个版本给用户带来了哪些变化，最新的在最前面。版本号是发布当天的日期（Asia/Shanghai 时区）加上当天的序号：2026.1107.2 是 2026 年 11 月 7 日的第二个版本。还没发布的说明先放在“Unreleased”下面，由下一个版本带走。英文版见 [CHANGELOG.md](CHANGELOG.md)；发布流程见 [docs/RELEASING.md](docs/RELEASING.md)。
 
-## Unreleased
+## 2026.1206.1 (2026-12-06)
 
 - 通过 Wi-Fi 连接 iPhone 时，读屏不再每隔 30 秒左右停下来等手机的 App 列表，以前部分读屏会因此慢一秒左右。感谢 @SamuelZ12 反馈。
 
