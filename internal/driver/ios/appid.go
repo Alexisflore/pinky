@@ -37,9 +37,15 @@ const appListWait = time.Second
 // the frontmost process is a home screen app, or SpringBoard on the home
 // screen or the lock screen; a read that cannot tell otherwise may name it
 // for a while (knownfront.go). note records what it decided, for
-// ObserveStats.Trace, naming apps as traceApp does. On a locked phone the
-// lock screen is SpringBoard's, and nothing is beneath it.
+// ObserveStats.Trace, naming apps as traceApp does, and what the read asked
+// the phone for so far, with how long it took (appLookups). On a locked
+// phone the lock screen is SpringBoard's, and nothing is beneath it.
 func (d *Device) screenApp(ctx context.Context, els []raxElement, locked bool, note func(string, ...any)) (app screen.App, named bool) {
+	defer func() {
+		if s := lookupsOf(ctx).String(); s != "" {
+			note("%s", s)
+		}
+	}()
 	front := els[0]
 	found, ok := d.appForPID(ctx, uint64(front.Object.PID))
 	if !ok && strings.TrimSpace(front.Label) != "" {
@@ -163,9 +169,10 @@ func (d *Device) homeScreenApp(ctx context.Context, id string) bool {
 	return ok
 }
 
-// listedApp returns the home screen app with bundle id id.
+// listedApp returns the home screen app with bundle id id, from the app
+// list as it is (catalogNow): reads use it.
 func (d *Device) listedApp(ctx context.Context, id string) (driver.App, bool) {
-	c, err := d.catalog(ctx)
+	c, err := d.catalogNow(ctx)
 	if err != nil {
 		return driver.App{}, false
 	}
@@ -180,9 +187,9 @@ func (d *Device) listedApp(ctx context.Context, id string) (driver.App, bool) {
 }
 
 // appByName returns the one home screen app named name, as the frontmost
-// application's element labels it.
+// application's element labels it, from the app list as it is (catalogNow).
 func (d *Device) appByName(ctx context.Context, name string) (driver.App, bool) {
-	c, err := d.catalog(ctx)
+	c, err := d.catalogNow(ctx)
 	if err != nil {
 		return driver.App{}, false
 	}

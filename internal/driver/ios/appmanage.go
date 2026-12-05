@@ -321,15 +321,14 @@ func appProcesses(bundles []string, procs map[uint64]string) []uint64 {
 	return pids
 }
 
-// appsChanged has the app list read again after an install or uninstall.
+// appsChanged has the app list read again after an install or uninstall,
+// and drops a read of it that began before (appCatalog.invalidate).
 func (d *Device) appsChanged() {
 	d.svcMu.Lock()
 	c := d.apps
 	d.svcMu.Unlock()
 	if c != nil {
-		c.mu.Lock()
-		c.at = time.Time{}
-		c.mu.Unlock()
+		c.invalidate()
 	}
 }
 
@@ -387,8 +386,6 @@ func (d *WDADevice) appsChanged() {
 	c := d.apps
 	d.appMu.Unlock()
 	if c != nil {
-		c.mu.Lock()
-		c.at = time.Time{}
-		c.mu.Unlock()
+		c.invalidate()
 	}
 }

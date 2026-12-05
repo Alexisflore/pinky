@@ -255,6 +255,14 @@ func ctxErr(ctx context.Context, err error) error {
 	return err
 }
 
+// connected reports whether a connection is up: the next request goes on it
+// without dialling.
+func (s *cdService) connected() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.conn != nil
+}
+
 func (s *cdService) drop() {
 	if s.conn != nil {
 		s.conn.Close()

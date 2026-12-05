@@ -152,6 +152,12 @@ type Device struct {
 	capture     captureMarks // what screenshots did not show (capture.go)
 	pb          *pbConn
 
+	procs procConn // the connection the process list is read on (apps.go)
+	// For tests: the app list (nil: the phone's) and the process list (nil:
+	// the phone's, through procs).
+	browseFn func() (appList, error)
+	procsFn  func(context.Context) (map[uint64]string, error)
+
 	logs appLogs // the apps whose logs a task reads (logs.go)
 
 	typeStats   TypeStats // guarded by mu
@@ -1259,6 +1265,9 @@ func (d *Device) Close() error {
 		d.pb.Close()
 	}
 	d.svcMu.Unlock()
+	if s := d.procs.take(true); s != nil {
+		s.Close()
+	}
 	d.logs.stopAll()
 	errs = append(errs, d.cur().Close())
 	return errors.Join(errs...)

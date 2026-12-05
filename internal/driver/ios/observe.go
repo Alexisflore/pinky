@@ -109,6 +109,11 @@ type ObserveStats struct {
 	CaptureWait time.Duration
 	OCR         time.Duration
 	Total       time.Duration
+	// ProcessList and AppList are how long the read waited for the phone's
+	// process list and its app list, to name the app and tell web content
+	// from it; 0 when it had them already (appLookups).
+	ProcessList time.Duration
+	AppList     time.Duration
 	Complete    bool  // the walk came back to its start
 	WalkError   error // the inspector's: its walk, its connection, or its ping
 	OCRError    error
@@ -132,7 +137,9 @@ func (d *Device) Observe(ctx context.Context, opt driver.ObserveOptions) (*scree
 // ObserveWithStats is Observe with timings.
 func (d *Device) ObserveWithStats(ctx context.Context, opt driver.ObserveOptions) (*screen.Screen, ObserveStats, error) {
 	start := time.Now()
+	ctx, lookups := withLookups(ctx)
 	s, st, err := d.observeWithStats(ctx, opt)
+	st.ProcessList, st.AppList = lookups.totals()
 	d.noteRead(ctx, time.Since(start), st, err)
 	return s, st, d.gone(err)
 }
@@ -155,6 +162,12 @@ func (d *Device) noteRead(ctx context.Context, total time.Duration, st ObserveSt
 	}
 	args := []any{"device", d.info.ID, "connection", d.info.Connection, "total", total.Round(time.Millisecond), "source", st.Source,
 		"elements", st.Elements, "complete", st.Complete, "walk", st.Walk.Round(time.Millisecond)}
+	if st.ProcessList > 0 {
+		args = append(args, "process_list", st.ProcessList.Round(time.Millisecond))
+	}
+	if st.AppList > 0 {
+		args = append(args, "app_list", st.AppList.Round(time.Millisecond))
+	}
 	if st.Shot > 0 || st.OCR > 0 {
 		args = append(args, "picture", st.Shot.Round(time.Millisecond), "from", st.ShotFrom, "ocr", st.OCR.Round(time.Millisecond))
 	}
@@ -516,9 +529,10 @@ func (d *Device) observeInspector(ctx context.Context, opt driver.ObserveOptions
 }
 
 // appForPID resolves the app a process belongs to, through the process list
-// and the app catalog. Results are cached for the session: a pid does not
-// change apps. A process the catalog does not list (a system service, or an
-// app installed since the catalog was read, which reads it again) is not
+// and the app catalog, which an old list serves without waiting
+// (catalogNow). Results are cached for the session: a pid does not change
+// apps. A process the catalog does not list (a system service, or an app
+// installed since the catalog was read, which reads it again) is not
 // looked up again for pidRecheck.
 func (d *Device) appForPID(ctx context.Context, pid uint64) (driver.App, bool) {
 	if pid == 0 {
@@ -542,7 +556,7 @@ func (d *Device) appForPID(ctx context.Context, pid uint64) (driver.App, bool) {
 	if !ok {
 		return driver.App{}, false
 	}
-	c, err := d.catalog(ctx)
+	c, err := d.catalogNow(ctx)
 	if err != nil {
 		return driver.App{}, false
 	}
@@ -652,7 +666,7 @@ const homeIconsMin = 3
 // homeIconsMin different listed apps (captionApp), by the names the home
 // screen gives them or by their other names.
 func (d *Device) walkShowsHome(ctx context.Context, nodes []axNode, pid uint64) bool {
-	c, err := d.catalog(ctx)
+	c, err := d.catalogNow(ctx)
 	if err != nil {
 		return false
 	}

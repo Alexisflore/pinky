@@ -1166,32 +1166,14 @@ func (d *WDADevice) Apps(ctx context.Context) ([]driver.App, error) {
 	}
 	c := d.apps
 	d.appMu.Unlock()
+	// One read at a time, and none kept that began before an install
+	// (appsChanged).
+	if _, err := c.await(ctx, appCacheTTL, func() (appList, error) { return browseApps(&link{base: d.entry}) }); err != nil {
+		return nil, err
+	}
 	c.mu.Lock()
-	fresh := c.apps != nil && time.Since(c.at) < appCacheTTL
-	apps := append([]driver.App(nil), c.apps...)
-	c.mu.Unlock()
-	if fresh {
-		return apps, nil
-	}
-	type result struct {
-		list appList
-		err  error
-	}
-	ch := make(chan result, 1)
-	go func() {
-		list, err := browseApps(&link{base: d.entry})
-		ch <- result{list, err}
-	}()
-	select {
-	case r := <-ch:
-		if r.err != nil {
-			return nil, r.err
-		}
-		c.set(r.list)
-		return append([]driver.App(nil), r.list.apps...), nil
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
+	defer c.mu.Unlock()
+	return append([]driver.App(nil), c.apps...), nil
 }
 
 // Locked implements driver.LockReporter: whether the phone needs its

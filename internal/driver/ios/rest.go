@@ -226,6 +226,9 @@ func (d *Device) restIfIdle(now time.Time) bool {
 		pb := d.pb
 		closers = append(closers, func() { pb.Close() })
 	}
+	if s := d.procs.take(false); s != nil {
+		closers = append(closers, func() { s.Close() })
+	}
 	d.info2, d.shot, d.inst, d.ax, d.rax, d.pb = nil, nil, nil, nil, nil, nil
 	d.raxErr = nil
 	d.lmu.Lock()
