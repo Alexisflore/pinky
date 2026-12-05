@@ -221,6 +221,18 @@ func keyFrames(pkts []driver.Packet) []int {
 	return keys
 }
 
+// openMirror opens the mirror of the phone's stream, and returns it and the
+// phone's stream, which the test feeds.
+func openMirror(t *testing.T, g *Gateway, v *videoDev) (driver.Stream, *feedStream) {
+	t.Helper()
+	mirror, err := g.Stream(context.Background(), "pixel", driver.StreamOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { mirror.Close() })
+	return mirror, v.open(t)
+}
+
 // mirrorWithBurst opens the mirror and feeds it the stream's start: the
 // configuration, the first key frame (at index k) and the four pictures
 // after it. Packets k+5 and k+6 are pictures too.
@@ -232,12 +244,7 @@ func mirrorWithBurst(t *testing.T, g *Gateway, v *videoDev, pkts []driver.Packet
 			t.Fatal("the test stream has a key frame within seven pictures of its first")
 		}
 	}
-	mirror, err := g.Stream(context.Background(), "pixel", driver.StreamOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { mirror.Close() })
-	src = v.open(t)
+	mirror, src := openMirror(t, g, v)
 	for _, p := range pkts[:k+5] {
 		src.send(p)
 	}
@@ -348,7 +355,7 @@ func TestFrameShotSkipsToLiveKeyFrame(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantPicture(t, pics, img, k2)
-	if want := (frameNote{ended: "live", burst: 5, skipped: 5, decoded: 1, asked: true}); note != want {
+	if want := (frameNote{ended: "live", burst: 5, skipped: 5, decoded: 1, asks: 1}); note != want {
 		t.Errorf("%+v, want %+v", note, want)
 	}
 	for deadline := time.Now().Add(3 * time.Second); src.keyRequests() == 0; time.Sleep(time.Millisecond) {
@@ -379,21 +386,22 @@ func TestFrameShotFirstLivePicture(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantPicture(t, pics, img, k+5)
-	if want := (frameNote{ended: "live", burst: 5, decoded: 6, asked: true}); note != want {
+	if want := (frameNote{ended: "live", burst: 5, decoded: 6, asks: 1}); note != want {
 		t.Errorf("%+v, want %+v", note, want)
 	}
 }
 
 // TestFrameShotOpenStillScreen: a still screen sends nothing. frameShotOpen
 // joins the mirror's stream, never opens one, and returns the last picture
-// once the video stays quiet.
+// once the video stays quiet. The stream's keeper (keeper.go) decodes the
+// few pictures it holds without asking the phone for a key frame.
 func TestFrameShotOpenStillScreen(t *testing.T) {
 	g, v, pkts, pics := shotTest(t)
 	ctx := context.Background()
 	if _, err := g.frameShotOpen(ctx, "pixel"); !errors.Is(err, errNoStream) {
 		t.Fatalf("with no stream open: %v", err)
 	}
-	_, k := mirrorWithBurst(t, g, v, pkts)
+	src, k := mirrorWithBurst(t, g, v, pkts)
 	start := time.Now()
 	img, err := g.frameShotOpen(ctx, "pixel")
 	took := time.Since(start)
@@ -403,6 +411,12 @@ func TestFrameShotOpenStillScreen(t *testing.T) {
 	wantPicture(t, pics, img, k+4)
 	if took < frameShotGap || took > time.Second {
 		t.Errorf("a picture of a still screen took %v", took)
+	}
+	if keeperOf(g, "pixel") == nil {
+		t.Error("the mirror's stream has no keeper")
+	}
+	if n := src.keyRequests(); n != 0 {
+		t.Errorf("asked the phone for %d key frames", n)
 	}
 }
 

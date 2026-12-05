@@ -21,7 +21,10 @@ import (
 // and taps, which the recorder uses: a tap gets each packet with the time
 // the hub received it, which tells the recorder which read confirms it.
 // frameShot's viewers get those packets aside, as their burst, so that
-// they can tell the pictures of the past from the live ones.
+// they can tell the pictures of the past from the live ones. While someone
+// else watches the stream, its keeper (keeper.go) decodes it as it comes,
+// so that frameShot's picture needs no catching up; the keeper is a member
+// that does not keep the stream open.
 
 // Limits on what a hub and a viewer hold.
 const (
@@ -78,6 +81,7 @@ type hub struct {
 	gopSize int
 	err     error
 	ended   bool
+	keeper  *keeper // decodes the stream for frameShot while someone watches it, also in members
 }
 
 // hubKey names the stream of a device's main screen, or of the background
@@ -269,7 +273,8 @@ func (h *hub) configLocked() *driver.Packet {
 	return &h.config.p
 }
 
-// leave removes a member and closes the stream after the last one.
+// leave removes a member and closes the stream after the last one. The
+// keeper doesn't count: it leaves with the last of the others.
 func (h *hub) leave(m member) {
 	g := h.g
 	g.hubMu.Lock()
@@ -280,15 +285,29 @@ func (h *hub) leave(m member) {
 		return
 	}
 	delete(h.members, m)
-	last := len(h.members) == 0 && !h.ended
+	last := !h.ended
+	for o := range h.members {
+		if _, ok := o.(*keeper); !ok {
+			last = false
+			break
+		}
+	}
+	var k *keeper
 	if last {
 		h.ended = true
 		if g.hubs[h.key] == h {
 			delete(g.hubs, h.key)
 		}
+		if k = h.keeper; k != nil {
+			delete(h.members, k)
+			h.keeper = nil
+		}
 	}
 	h.mu.Unlock()
 	g.hubMu.Unlock()
+	if k != nil {
+		k.finish()
+	}
 	if last {
 		h.closeSource()
 	}
@@ -326,6 +345,7 @@ func (h *hub) end(err error) {
 		ms = append(ms, m)
 	}
 	h.members = map[member]struct{}{}
+	h.keeper = nil
 	h.mu.Unlock()
 	g.hubMu.Unlock()
 	for _, m := range ms {

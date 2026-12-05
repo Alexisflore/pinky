@@ -270,8 +270,9 @@ func (d *Device) ocrPicture(ctx context.Context, opt driver.ObserveOptions) (dat
 // six frames missed 5 s). So a frame is waited for frameWait at most, and
 // after one failed the phone's screenshots are used for frameRetry: each
 // read would else wait for a frame before its screenshot. While the mirror
-// or a task's recording watches the phone, the gateway has the latest
-// picture at hand and the frame comes at once.
+// or a task's recording watches the phone, the gateway decodes its video
+// as it comes (the stream's picture keeper, since #276), so the frame
+// comes at once.
 var (
 	frameWait  = 2500 * time.Millisecond
 	frameRetry = time.Minute
