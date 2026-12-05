@@ -2,7 +2,7 @@
 
 What changed for people in each release of Pinky, newest first. A version is the release's date in Asia/Shanghai and that day's count: 2026.1107.2 is the second release of 7 November 2026. Notes wait under "Unreleased" until the next release takes them; see [docs/RELEASING.md](docs/RELEASING.md).
 
-## Unreleased
+## 2026.1205.8 (2026-12-05)
 
 - Agents can do more in one `phone_batch` call: a step can find the element it acts on by its text, run only when some text shows or doesn't, or when a switch is on or off, swipe until some text appears, or wait for some text. Every step still goes through your rules and approvals, and the batch stops at a step that can't find what it looks for. Thanks @zerone0x for suggesting it.
 
