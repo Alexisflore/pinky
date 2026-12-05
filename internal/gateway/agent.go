@@ -126,7 +126,10 @@ type Result struct {
 	Decision   string // phone_request_approval: "allow" or "deny"
 	Holder     string // lease_held: who holds the device
 	Setup      string // device_needs_setup: the step the phone waits for (driver.Info.Setup), "" when its driver does not say
-	Matched    *bool  // phone_wait_for
+	Matched    *bool  // phone_wait_for, and phone_batch's wait_for steps and swipes with until
+	// Skipped: a phone_batch step whose condition the screen did not meet,
+	// so it did nothing; Message says why.
+	Skipped    bool
 	Apps       []driver.App
 	Screenshot image.Image
 	Steps      []*Result // phone_batch, one per step that ran
@@ -149,6 +152,10 @@ type Result struct {
 	// not take: a tap left its switch or checkbox as it was (unflipped).
 	// phone_batch stops there.
 	unchanged bool
+	// cut: a phone_batch step the call's budget cut short: a wait_for step
+	// before what it waited for came, or a swipe with until before its text
+	// showed (batchstep.go). phone_batch stops there.
+	cut bool
 }
 
 // IsError reports whether the result is an error rather than a status.
@@ -320,8 +327,11 @@ const (
 	MaxObserveWait = 30 * time.Second
 	MaxWaitFor     = 45 * time.Second
 	// MaxWaitTexts is the most texts one phone_wait_for takes (text and any).
-	MaxWaitTexts   = 10
-	MaxBatchSteps  = 50
+	MaxWaitTexts  = 10
+	MaxBatchSteps = 50
+	// MaxUntilSwipes is the most swipes one phone_batch swipe with until
+	// may ask for (max_swipes).
+	MaxUntilSwipes = 30
 	MaxReadScreens = 30
 	MaxReadTime    = 45 * time.Second
 	// MaxSettle is the most an action's settle_ms may ask for: the
@@ -1643,23 +1653,8 @@ func (g *Gateway) waitChange(ctx context.Context, l *lease, wait time.Duration, 
 
 // WaitFor implements phone_wait_for.
 func (s *Session) WaitFor(ctx context.Context, req WaitForRequest) *Result {
-	texts := waitTexts(req)
-	switch {
-	case len(texts) == 0:
-		return errResult(ErrInvalidArgument, "text is required, or any with at least one text.")
-	case len(texts) > MaxWaitTexts:
-		return errResult(ErrInvalidArgument, "phone_wait_for takes at most %d texts, text and any together.", MaxWaitTexts)
-	}
-	area := req.Area
-	if area != nil && (area.X < 0 || area.Y < 0 || area.Empty()) {
-		return errResult(ErrInvalidArgument, "area needs x and y of 0 or more, and a width and height above 0.")
-	}
-	timeout := time.Duration(req.TimeoutMS) * time.Millisecond
-	switch {
-	case req.TimeoutMS < 0 || timeout > MaxWaitFor:
-		return errResult(ErrInvalidArgument, "timeout_ms must be between 0 and 45000.")
-	case timeout == 0:
-		timeout = 10 * time.Second
+	if _, _, res := checkWait(req); res != nil {
+		return res
 	}
 	l, res := s.acquireRead(req.Device)
 	if res != nil {
@@ -1673,10 +1668,48 @@ func (s *Session) WaitFor(ctx context.Context, req WaitForRequest) *Result {
 		return g.finish(l, res)
 	}
 	g.readyScreen(ctx, l)
+	res, _ = g.waitOn(ctx, l, req)
+	return g.finish(l, res)
+}
+
+// checkWait checks the arguments of phone_wait_for, and of a wait_for step
+// of phone_batch, and returns the texts to wait for and for how long.
+func checkWait(req WaitForRequest) ([]string, time.Duration, *Result) {
+	texts := waitTexts(req)
+	switch {
+	case len(texts) == 0:
+		return nil, 0, errResult(ErrInvalidArgument, "text is required, or any with at least one text.")
+	case len(texts) > MaxWaitTexts:
+		return nil, 0, errResult(ErrInvalidArgument, "phone_wait_for takes at most %d texts, text and any together.", MaxWaitTexts)
+	}
+	if area := req.Area; area != nil && (area.X < 0 || area.Y < 0 || area.Empty()) {
+		return nil, 0, errResult(ErrInvalidArgument, "area needs x and y of 0 or more, and a width and height above 0.")
+	}
+	timeout := time.Duration(req.TimeoutMS) * time.Millisecond
+	switch {
+	case req.TimeoutMS < 0 || timeout > MaxWaitFor:
+		return nil, 0, errResult(ErrInvalidArgument, "timeout_ms must be between 0 and 45000.")
+	case timeout == 0:
+		timeout = 10 * time.Second
+	}
+	return texts, timeout, nil
+}
+
+// waitOn is phone_wait_for on a lease the call holds, past its gate: it
+// waits, records the step and returns the result, which the caller
+// finishes. cut reports a wait that ended without what it waited for
+// because the call's budget ran out before the wait's timeout did.
+func (g *Gateway) waitOn(ctx context.Context, l *lease, req WaitForRequest) (res *Result, cut bool) {
+	texts, timeout, res := checkWait(req)
+	if res != nil {
+		return res, false
+	}
+	area := req.Area
 	start := time.Now()
 	// A wait ends with the call's budget too (budget.go), with what the
 	// last read showed.
 	deadline := budgetBefore(ctx, start.Add(timeout), 0)
+	cut = deadline.Before(start.Add(timeout))
 	lastProgress := start
 	var cur *screen.Screen
 	matched := false
@@ -1691,14 +1724,15 @@ func (s *Session) WaitFor(ctx context.Context, req WaitForRequest) *Result {
 	for first := true; ; first = false {
 		read, err := g.observe(ctx, l.dev, false)
 		if err != nil && cur != nil && errors.Is(err, errOutOfTime) {
+			cut = true
 			break
 		}
 		if err != nil {
-			return g.finish(l, g.readError(l, err))
+			return g.readError(l, err), false
 		}
 		cur = read
 		if first && area != nil && cur.Width > 0 && cur.Height > 0 && (area.X >= cur.Width || area.Y >= cur.Height) {
-			return g.finish(l, errResult(ErrInvalidArgument, "area starts outside the screen, which is %dx%d.", cur.Width, cur.Height))
+			return errResult(ErrInvalidArgument, "area starts outside the screen, which is %dx%d.", cur.Width, cur.Height), false
 		}
 		view, _ := g.agentView(l, cur)
 		g.mu.Lock()
@@ -1730,7 +1764,7 @@ func (s *Session) WaitFor(ctx context.Context, req WaitForRequest) *Result {
 		g.mu.Unlock()
 		if !sleepCtx(ctx, g.opt.PollInterval, wake) {
 			if ctx.Err() != nil {
-				return g.finish(l, errResult(ErrInternal, "The call was cancelled."))
+				return errResult(ErrInternal, "The call was cancelled."), false
 			}
 		}
 		if req.Progress != nil && time.Since(lastProgress) >= 5*time.Second {
@@ -1762,7 +1796,7 @@ func (s *Session) WaitFor(ctx context.Context, req WaitForRequest) *Result {
 	// text back by its shape (ui/gwtext.go).
 	g.addStep(l, StepView{Tool: "phone_wait_for", Args: argsJSON(args),
 		Text: fmt.Sprintf("Waited for “%s”", strings.Join(texts, " / ")), Status: string(StatusSettled), At: start, Elapsed: time.Since(start)})
-	return g.finish(l, res)
+	return res, cut && !matched
 }
 
 // waitTexts is what a phone_wait_for waits for: text, then any, in the
@@ -2238,6 +2272,13 @@ func (g *Gateway) readBack(ctx context.Context, l *lease) (*screen.Screen, error
 // take (Result.unchanged): the steps after it may count on it, and running
 // them would bury the step's note under their results, as a launch of
 // another app did in the field report of 2026-11-26.
+//
+// A step can decide by the screen it starts from (batchstep.go). One whose
+// condition the screen does not meet is skipped (Result.Skipped), and the
+// batch goes on. A wait_for step that ends without what it waited for, and
+// a swipe with until whose text does not show, stop it as a step that did
+// not take does (Result.Matched false), and so does one the call's budget
+// cut short (Result.cut).
 func (s *Session) Batch(ctx context.Context, req BatchRequest) *Result {
 	if len(req.Steps) == 0 {
 		return errResult(ErrInvalidArgument, "steps is empty.")
@@ -2245,12 +2286,15 @@ func (s *Session) Batch(ctx context.Context, req BatchRequest) *Result {
 	if len(req.Steps) > MaxBatchSteps {
 		return errResult(ErrInvalidArgument, "phone_batch takes at most %d steps.", MaxBatchSteps)
 	}
+	steps := make([]Action, len(req.Steps))
 	for i, a := range req.Steps {
 		if res := a.check(); res != nil {
 			res.Message = fmt.Sprintf("step %d: %s", i+1, res.Message)
 			return res
 		}
+		steps[i] = a.trimmed()
 	}
+	req.Steps = steps
 	l, res := s.acquire(req.Device)
 	if res != nil {
 		return res
@@ -2280,11 +2324,21 @@ func (s *Session) Batch(ctx context.Context, req BatchRequest) *Result {
 			c.Intent = a.Intent
 		}
 		c.Intent = scrubSecrets(c.Intent, secrets)
-		start := time.Now()
-		r := g.finish(l, g.act(ctx, l, c, a))
-		longest = max(longest, time.Since(start))
+		var r *Result
+		switch {
+		case a.Tool == "wait_for":
+			// A wait lasts as long as it is asked to, which tells nothing of
+			// how long the phone takes to answer: longest stays as it is.
+			r = g.waitStep(ctx, l, c, a)
+		case a.Until != "":
+			r = g.swipeUntil(ctx, l, c, a, &longest)
+		default:
+			start := time.Now()
+			r = g.finish(l, g.act(ctx, l, c, a))
+			longest = max(longest, time.Since(start))
+		}
 		out.Steps = append(out.Steps, r)
-		if r.IsError() || r.Status != StatusSettled || r.unchanged {
+		if r.IsError() || r.Status != StatusSettled || r.unchanged || r.cut || (r.Matched != nil && !*r.Matched) {
 			break
 		}
 	}
@@ -2292,13 +2346,24 @@ func (s *Session) Batch(ctx context.Context, req BatchRequest) *Result {
 	out.Status, out.Error, out.ApprovalID, out.Rule, out.Note = last.Status, last.Error, last.ApprovalID, last.Rule, last.Note
 	out.Screen = last.Screen
 	n, total := len(out.Steps), len(req.Steps)
+	step := req.Steps[n-1]
+	missed := last.Matched != nil && !*last.Matched
 	switch {
 	case outOfTime:
 		out.Message = fmt.Sprintf("Ran %s of %d, then stopped: the phone is answering slowly and the call's %s were running out. Not done: %s; continue with it in a new call.",
 			stepSpan(1, n), total, human(g.opt.CallBudget), stepSpan(n+1, total))
+	case last.cut:
+		out.Message = fmt.Sprintf("Ran %s of %d, then stopped: the call's %s were running out. Not done: %s; continue with it in a new call.",
+			partSpan(n), total, human(g.opt.CallBudget), restSpan(n, total))
 	case n < total && last.unchanged:
 		out.Message = fmt.Sprintf("Stopped at step %d of %d: the switch it tapped is as it was. Not done: %s.",
 			n, total, stepSpan(n+1, total))
+	case n < total && missed && step.Tool == "wait_for":
+		out.Message = fmt.Sprintf("Stopped at step %d of %d: the wait ended without what it waited for. Not done: %s.",
+			n, total, stepSpan(n+1, total))
+	case n < total && missed:
+		out.Message = fmt.Sprintf("Stopped at step %d of %d: its swipes did not bring “%s” onto the screen. Not done: %s.",
+			n, total, step.Until, stepSpan(n+1, total))
 	case n < total:
 		out.Message = fmt.Sprintf("Stopped at step %d of %d.", n, total)
 	}
@@ -2311,6 +2376,27 @@ func stepSpan(from, to int) string {
 		return fmt.Sprintf("step %d", from)
 	}
 	return fmt.Sprintf("steps %d-%d", from, to)
+}
+
+// partSpan names what a phone_batch ran when the call's budget cut its
+// step n short (Result.cut): "part of step 1", "steps 1-2 and part of
+// step 3".
+func partSpan(n int) string {
+	if n == 1 {
+		return "part of step 1"
+	}
+	return fmt.Sprintf("%s and part of step %d", stepSpan(1, n-1), n)
+}
+
+// restSpan names what a phone_batch left undone when the call's budget cut
+// its step n of total short: "the rest of step 3", "the rest of step 3,
+// then steps 4-5".
+func restSpan(n, total int) string {
+	s := fmt.Sprintf("the rest of step %d", n)
+	if n < total {
+		s += ", then " + stepSpan(n+1, total)
+	}
+	return s
 }
 
 // minBatchStep is the least of the call's budget a phone_batch step starts

@@ -391,10 +391,43 @@ Lists installed apps inside the agent's scope, user apps first, one per line: `N
 
 | Argument | Type | Meaning |
 | --- | --- | --- |
-| `steps` | array, ≤ 50 | Each step has `tool` (`tap`, `type`, `swipe`, `pinch`, `drag`, `key`, `launch`, with or without the `phone_` prefix) and that tool's arguments, plus its own `intent`, `approval_id` and `settle_ms` |
+| `steps` | array, ≤ 50 | Each step has `tool` (`tap`, `type`, `swipe`, `pinch`, `drag`, `key`, `launch`, with or without the `phone_` prefix, or `wait_for`) and that tool's arguments, plus its own `intent`, `approval_id` and `settle_ms`, and those [below](#steps-that-decide-by-the-screen) |
 | `intent` | string | For steps without their own |
 
 Steps run in order, each settling first, and the batch stops at the first step that is not `settled` (`approval_pending`, `uncertain`, an error); a step whose screen kept moving (`settle: timeout` or `settle: live`) does not stop it. It also stops at a `settled` step whose tap left a switch or checkbox as it was ("[97] is still on after the tap"), as the steps after it may count on the change: "Stopped at step 2 of 4: the switch it tapped is as it was. Not done: steps 3-4." A batch also stops before a step when the call's 45 s may not be enough for it (as long as its slowest step so far, at least 5 s): the result is the last step's, and its message says how many steps ran and which did not ("Ran steps 1-3 of 6, then stopped: … Not done: steps 4-6; continue with it in a new call."). The result's first line is the last step's status; then `step N:` blocks follow with each step's status and changes. To finish a batch that stopped at `approval_pending`, repeat that step alone as its own tool call with the `approval_id`.
+
+#### Steps that decide by the screen
+
+A step can decide by the screen it starts from, so that the agent need not stop to look and decide when it knows what comes next: open Settings, swipe until a switch shows, tap it only if it is off.
+
+| Argument | Steps | Meaning |
+| --- | --- | --- |
+| `find` | `tap`, `type`, `swipe`, `pinch`, `drag` | The element to act on, by its text, instead of `ref` (or `x`,`y`, or a drag's `from`). One element must match: when none does, or several do, the step does nothing and the batch stops there, with `error: not_found`, or `error: invalid_argument` listing the elements that match with their refs. A `swipe` with `find` needs `direction` and swipes inside the element |
+| `role` | with `find` | Only elements of this role: `button`, `input`, `text`, `image`, `list`, `switch`, `checkbox`, `tab`, `link` or `other` |
+| `if_shown`, `if_not_shown` | any | Run the step only when the text is on the screen, or is not; skip it otherwise |
+| `if_on`, `if_off` | any | Run the step only when the switch (role `switch`) labelled with the text is on (`checked`), or off; skip it otherwise. When no switch on the screen has that label, or several do, the step does nothing and the batch stops there |
+| `until` | `swipe` | Swipe again until the text is on the screen, `max_swipes` times at most. When it is there already, the step does not swipe |
+| `max_swipes` | with `until` | Default 10; 1–30 |
+| `text`, `any`, `gone`, `area`, `timeout_ms` | `wait_for` | As in [`phone_wait_for`](#phone_wait_for) |
+
+`find`, the conditions and `until` match their text as `phone_wait_for` matches `text`: without case, and whole words in languages that put spaces between words, against the labels of the elements in the read the step starts from. Text read from the screen's picture counts when that read has it; no read with OCR is made for them. Such text has no ref: `find` taps or pinches it, or drags from it, at its middle, and a `type` or `swipe` step needs an element with a ref. A step takes one condition.
+
+A step whose condition is not met does nothing and keeps no step in history: its status line says `settled · skipped`, its message why ("Skipped: the switch [9] “Wi-Fi” is on."), and the batch goes on. A `wait_for` step that ends with `matched: false` stops the batch ("Stopped at step 3 of 5: the wait ended without what it waited for. Not done: steps 4-5."), and so does a swipe with `until` that ends without its text, after `max_swipes` swipes or after a swipe that moved nothing, at the end of a list ("Stopped at step 2 of 4: its swipes did not bring “Battery” onto the screen. Not done: steps 3-4."). Its result says `matched`, how many times it swiped, and what changed since the screen before the step.
+
+Every swipe of `until` is an action of its own, as every step is: the rules, approvals, history, Stop and taking over treat it as a `phone_swipe`. Waits and every swipe count against the call's 45 s. From the second swipe on, a swipe starts only while the call has time left for one as long as its slowest action so far (at least 5 s), and a wait ends when the call's time does; the batch then stops and names what it did not do: "Ran steps 1-2 and part of step 3 of 5, then stopped: the call's 45 s were running out. Not done: the rest of step 3, then steps 4-5; continue with it in a new call."
+
+A step with `find` that returns `approval_pending` is repeated alone with its `approval_id` and the same `find`: Pinky finds the element by its text again, and runs the step only while it is there, and its condition holds, as when the person was asked.
+
+```json
+{"steps": [
+  {"tool": "launch", "app": "Settings"},
+  {"tool": "swipe", "direction": "up", "until": "Bluetooth"},
+  {"tool": "tap", "find": "Bluetooth", "role": "switch", "if_off": "Bluetooth"},
+  {"tool": "wait_for", "text": "Connected", "timeout_ms": 15000}
+]}
+```
+
+The tap of the third step checks the switch turned, as every tap of a switch does, and stops the batch when it did not.
 
 ### phone_read_list
 
@@ -715,6 +748,7 @@ Sent only when the request carries `_meta.progressToken`: while waiting for an a
 | Reconnect grace | 60 s |
 | `text` | 16384 characters |
 | `phone_batch` steps | 50 |
+| Swipes of a `phone_batch` step with `until` | 30 |
 | `phone_logs` result | 500 lines or 10 crash reports, 64 KB |
 
 ### Call time
@@ -723,7 +757,7 @@ Every call answers within 45 s of reaching Pinky, however slowly the phone answe
 
 - before the action, the call returns `error: internal` saying the phone answered too slowly and nothing was done;
 - after the action, while the screen was read, the result is `uncertain`: the action was sent, so observe before anything else;
-- in `phone_batch`, between steps, the batch stops (above);
+- in `phone_batch`, between steps, between the swipes of a step with `until`, and in a `wait_for` step, the batch stops (above);
 - in `phone_wait_for`, the wait ends with `matched: false` and the last screen read;
 - in an approval wait, the call returns `approval_pending` early enough to leave 10 s for what follows.
 

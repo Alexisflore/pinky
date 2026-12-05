@@ -54,6 +54,27 @@ type Action struct {
 	// Intent and ApprovalID are per step in phone_batch.
 	Intent     string
 	ApprovalID string
+	// Find, for a phone_batch step, names the element by text instead of
+	// by ref: the step finds it on the screen it starts from, matched as
+	// phone_wait_for matches text, and does nothing when no element or
+	// several match (findTarget). Role narrows the match to elements of
+	// that role. The step's approval binds the text, not the ref it found
+	// (digest).
+	Find, Role string
+	// If, for a phone_batch step, runs the step only when the screen it
+	// starts from meets the condition, and skips it otherwise (stepGate).
+	If Cond
+	// Until, for a phone_batch swipe, swipes again until the text shows on
+	// the screen, at most MaxSwipes times (defaultUntilSwipes when 0);
+	// each swipe is an action of its own (swipeUntil).
+	Until     string
+	MaxSwipes int
+	// Any, Gone, Area and TimeoutMS shape a wait_for step of phone_batch
+	// as phone_wait_for's arguments do; Text is the text it waits for.
+	Any       []string
+	Gone      bool
+	Area      *screen.Rect
+	TimeoutMS int
 	// Settle caps how long the action waits for the screen to settle
 	// before it reads it; nil waits up to SettleMax, and 0 reads it right
 	// away. Where the screen never stops moving (games, video, live maps)
@@ -103,7 +124,22 @@ func KeyNames() []string {
 // check validates the arguments before anything touches the device.
 func (a Action) check() *Result {
 	bad := func(format string, args ...any) *Result { return errResult(ErrInvalidArgument, format, args...) }
+	if res := a.checkStep(); res != nil {
+		return res
+	}
+	if a.Find != "" {
+		// Checked as a step by ref: the ref comes from the screen.
+		a.Ref = 1
+	}
 	switch a.Tool {
+	case "wait_for":
+		if a.Ref > 0 || a.Point != nil || a.Direction != "" || a.From != nil || a.To != nil || a.Key != "" || a.App != "" ||
+			a.LongPress || a.Append || a.Submit || a.DurationMS != 0 || a.Scale != 0 || a.Rotation != 0 || a.Settle != nil {
+			return bad("wait_for takes text, any, gone, area and timeout_ms, as phone_wait_for does, and a condition.")
+		}
+		if _, _, res := checkWait(a.waitRequest(Call{})); res != nil {
+			return res
+		}
 	case "tap":
 		if (a.Ref > 0) == (a.Point != nil) {
 			return bad("phone_tap takes either ref or x and y.")
@@ -184,8 +220,19 @@ func (a Action) digest() string {
 		}
 		return fmt.Sprintf("%d,%d", pt.X, pt.Y)
 	}
+	if a.Find != "" {
+		// The step repeated with its approval_id names the element by its
+		// text again, not by the ref or place it was found at.
+		a.Ref, a.Point = 0, nil
+		if a.Tool == "drag" {
+			a.From = nil
+		}
+	}
 	s := fmt.Sprintf("%s|ref=%d|at=%s|long=%v|text=%q|append=%v|submit=%v|dir=%s|from=%s|to=%s|dur=%d|key=%s|app=%s",
 		a.Tool, a.Ref, p(a.Point), a.LongPress, a.Text, a.Append, a.Submit, a.Direction, p(a.From), p(a.To), a.DurationMS, a.Key, a.App)
+	if a.Find != "" {
+		s += fmt.Sprintf("|find=%q|role=%s", a.Find, a.Role)
+	}
 	if a.Scale != 0 || a.Rotation != 0 {
 		s += fmt.Sprintf("|scale=%g|rot=%g", a.Scale, a.Rotation)
 	}
@@ -281,6 +328,12 @@ func (a Action) args(c Call) string {
 	if a.Settle != nil {
 		m["settle_ms"] = a.Settle.Milliseconds()
 	}
+	if a.Find != "" {
+		m["find"] = a.Find
+	}
+	if a.Role != "" {
+		m["role"] = a.Role
+	}
 	if c.Intent != "" {
 		m["intent"] = c.Intent
 	}
@@ -300,6 +353,9 @@ func argsJSON(m map[string]any) string {
 
 // Act runs one action through the pipeline.
 func (s *Session) Act(ctx context.Context, c Call, a Action) *Result {
+	if a.batchOnly() {
+		return errResult(ErrInvalidArgument, "find, role, conditions, until and wait_for go with phone_batch steps only.")
+	}
 	if res := a.check(); res != nil {
 		return res
 	}
@@ -532,7 +588,8 @@ func (g *Gateway) act(ctx context.Context, l *lease, c Call, a Action) *Result {
 			return res
 		}
 	}
-	if a.Tool == "launch" {
+	if a.Tool == "launch" && a.If.count() == 0 {
+		// A launch with a condition reads the screen first, to check it.
 		if res := g.launchUnread(ctx, l, c, a); res != nil {
 			d.act.Unlock()
 			return res
@@ -574,20 +631,27 @@ func (g *Gateway) act(ctx context.Context, l *lease, c Call, a Action) *Result {
 			return g.attachScreen(l, statusResult(StatusStale, "%s", switchedStale(from, to)), cur)
 		}
 	}
-	p, res := g.prepare(ctx, l, a, cur)
+	// A phone_batch step's condition, and a swipe's text it swipes until,
+	// are checked on the screen the step starts from (batchstep.go).
+	if res := g.stepGate(l, a, cur); res != nil {
+		d.act.Unlock()
+		return res
+	}
+	ra, p, res := g.prepareStep(ctx, l, a, cur)
 	if res != nil && p.unplaced {
 		// The element is there but has no position in this read, as happens
 		// with OCR-placed elements (iOS): one more read usually places it.
 		if again, err := g.observe(ctx, d, false); err == nil && !again.Locked {
 			cur = again
-			p, res = g.prepare(ctx, l, a, cur)
+			ra, p, res = g.prepareStep(ctx, l, a, cur)
 		}
 	}
 	if res != nil {
 		d.act.Unlock()
-		g.recordRefusal(l, c, a, p, res)
+		g.recordRefusal(l, c, ra, p, res)
 		return res
 	}
+	a = ra // with the element a phone_batch step found by its text
 	g.ocrForVerdict(ctx, d, p, cur)
 	v := g.evaluate(p, cur)
 	v, _ = g.unblockAsk(l, p, v)
@@ -668,7 +732,8 @@ func (g *Gateway) launchUnread(ctx context.Context, l *lease, c Call, a Action) 
 // locked or held by someone else, or the call is out of time; then, and
 // for any other action, it returns nil and the read's error stands.
 func (g *Gateway) homeUnread(ctx context.Context, l *lease, c Call, a Action, err error) *Result {
-	if a.Tool != "key" || a.Key != "home" || ctx.Err() != nil {
+	if a.Tool != "key" || a.Key != "home" || ctx.Err() != nil || a.If.count() > 0 {
+		// A step's condition needs the read.
 		return nil
 	}
 	for _, stop := range []error{driver.ErrOffline, driver.ErrLocked, driver.ErrStoppedOnPhone, driver.ErrBusy, errOutOfTime, context.Canceled, errBackgroundClosed} {
@@ -884,6 +949,13 @@ func grantApp(p *prep) screen.App {
 	return p.input.App
 }
 
+// blockedAppResult refuses an action in a foreground app that a rule
+// blocks and the person has not allowed for the task.
+func blockedAppResult(rule string) *Result {
+	return &Result{Status: StatusBlocked, Rule: rule,
+		Message: fmt.Sprintf("The foreground app is blocked by the rule %q, so Pinky hides it and takes no action there. Nothing was done. Press home or launch another app.", rule)}
+}
+
 // prepare resolves refs, points and apps against the current screen and
 // builds the policy input. A non-nil result refuses the action. cur may be
 // nil for phone_launch only, which does not depend on the screen.
@@ -915,9 +987,7 @@ func (g *Gateway) prepare(ctx context.Context, l *lease, a Action, cur *screen.S
 	p.secret = a.Tool == "type" && (cur == nil || credentialOnScreen(cur))
 	if rule, blocked := g.policy.Blocked(fg); blocked && !fgAllowed && a.Tool != "launch" && !(a.Tool == "key" && a.Key == "home") {
 		p.desc = describe(a, p)
-		res := &Result{Status: StatusBlocked, Rule: rule,
-			Message: fmt.Sprintf("The foreground app is blocked by the rule %q, so Pinky hides it and takes no action there. Nothing was done. Press home or launch another app.", rule)}
-		return p, g.attachScreen(l, res, cur)
+		return p, g.attachScreen(l, blockedAppResult(rule), cur)
 	}
 
 	byRef := func(ref int) (*screen.Element, *Result) {
@@ -1846,8 +1916,9 @@ func (g *Gateway) runApproved(ctx context.Context, l *lease, c Call, a Action, i
 			"The phone locked while the approval waited, so nothing was done. Call phone_handoff so the person can unlock it.")), cur)
 	}
 	snap, _ := info.Data.(*snapshot)
-	p, res := g.prepare(ctx, l, a, cur)
-	if res != nil || snap == nil || snap.changed(cur, p) {
+	ra, p, res := g.prepareStep(ctx, l, a, cur)
+	a = ra
+	if res != nil || snap == nil || snap.changed(cur, p) || !g.condHolds(l, a, cur) {
 		g.closeStep(info.ID, string(StatusStale), out.Waited)
 		return g.attachScreen(l, statusResult(StatusStale,
 			"The screen changed while the approval waited, so nothing was done. Observe and decide again."), cur)
@@ -3092,6 +3163,11 @@ func sayAction(a Action, p *prep, ask bool) string {
 	label := ""
 	if p != nil && p.target != nil && p.target.Label != "" {
 		label = "“" + clip(shownLabel(p.target), 60) + "”"
+	}
+	if label == "" && a.Find != "" {
+		// A phone_batch step that named its element by text, and did not
+		// find it, or found text read from the screen's picture.
+		label = "“" + clip(a.Find, 60) + "”"
 	}
 	if p != nil && p.secret {
 		a = hideSecret(a)

@@ -159,12 +159,24 @@ type appsIn struct {
 }
 
 type batchStep struct {
-	Tool       string     `json:"tool" jsonschema:"The action: tap, type, swipe, pinch, drag, key or launch."`
+	Tool       string     `json:"tool" jsonschema:"The action: tap, type, swipe, pinch, drag, key or launch; or wait_for, which waits for text as phone_wait_for does."`
 	Ref        int        `json:"ref,omitempty" jsonschema:"As in phone_tap, phone_type, phone_swipe, phone_pinch and phone_drag."`
+	Find       string     `json:"find,omitempty" jsonschema:"Instead of ref or x and y: the element to act on, by its text, looked for on the screen the step starts from. It matches element labels as phone_wait_for's text does: without case, and whole words in languages that put spaces between words. When no element matches, or several do, the step does nothing and the batch stops there; for several, the result lists them with their refs. For tap, type, swipe (in the element, with direction), pinch, and drag (from the element)."`
+	Role       string     `json:"role,omitempty" jsonschema:"With find: only elements of this role, such as switch or button."`
+	IfShown    string     `json:"if_shown,omitempty" jsonschema:"Run the step only if this text shows on the screen it starts from, matched as find matches; else skip it (skipped) and go on with the next step."`
+	IfNotShown string     `json:"if_not_shown,omitempty" jsonschema:"Run the step only if this text does not show on the screen it starts from; else skip it."`
+	IfOn       string     `json:"if_on,omitempty" jsonschema:"Run the step only if the switch labelled with this text (role switch) is on; else skip it. When no switch, or more than one, has that label, the step does nothing and the batch stops there."`
+	IfOff      string     `json:"if_off,omitempty" jsonschema:"Run the step only if the switch labelled with this text is off; else skip it. One condition per step: if_shown, if_not_shown, if_on or if_off."`
+	Until      string     `json:"until,omitempty" jsonschema:"For swipe: swipe again until this text shows, matched as find matches, at most max_swipes times; no swipe when it shows already. When it does not show (or a swipe moves nothing), the batch stops there. Each swipe is a step in history and counts against the call's time like any step."`
+	MaxSwipes  int        `json:"max_swipes,omitempty" jsonschema:"With until: the most swipes, 1 to 30; default 10."`
 	X          *int       `json:"x,omitempty" jsonschema:"As in phone_tap and phone_pinch."`
 	Y          *int       `json:"y,omitempty" jsonschema:"As in phone_tap and phone_pinch."`
 	LongPress  bool       `json:"long_press,omitempty" jsonschema:"As in phone_tap."`
-	Text       string     `json:"text,omitempty" jsonschema:"As in phone_type."`
+	Text       string     `json:"text,omitempty" jsonschema:"As in phone_type; for wait_for, the text to wait for, as in phone_wait_for."`
+	Any        []string   `json:"any,omitempty" jsonschema:"For wait_for, as in phone_wait_for."`
+	Gone       bool       `json:"gone,omitempty" jsonschema:"For wait_for, as in phone_wait_for."`
+	Area       *area      `json:"area,omitempty" jsonschema:"For wait_for, as in phone_wait_for."`
+	TimeoutMS  int        `json:"timeout_ms,omitempty" jsonschema:"For wait_for, as in phone_wait_for; the wait ends early when the call's 45 s run out. A wait that ends without what it waited for stops the batch there."`
 	Append     bool       `json:"append,omitempty" jsonschema:"As in phone_type."`
 	Submit     bool       `json:"submit,omitempty" jsonschema:"As in phone_type."`
 	Direction  string     `json:"direction,omitempty" jsonschema:"As in phone_swipe."`
@@ -188,7 +200,7 @@ type batchStep struct {
 type batchIn struct {
 	Device string      `json:"device,omitempty" jsonschema:"The phone, by device id or name. Required when this session holds more than one phone, or once Pinky says several tasks share it."`
 	Intent string      `json:"intent,omitempty" jsonschema:"Why, for steps without their own intent."`
-	Steps  []batchStep `json:"steps" jsonschema:"The steps, in order, each an object naming its action in tool and that action's arguments beside it: [{\"tool\":\"tap\",\"ref\":12},{\"tool\":\"type\",\"text\":\"coffee\",\"submit\":true},{\"tool\":\"swipe\",\"direction\":\"up\"}]. The batch stops at the first step that does not settle, or whose tap left a switch as it was."`
+	Steps  []batchStep `json:"steps" jsonschema:"The steps, in order, each an object naming its action in tool and that action's arguments beside it: [{\"tool\":\"tap\",\"ref\":12},{\"tool\":\"type\",\"text\":\"coffee\",\"submit\":true},{\"tool\":\"swipe\",\"direction\":\"up\"}]. The batch stops at the first step that does not settle, or whose tap left a switch as it was, or that did not find its text (find, until, wait_for); a step its condition skipped does not stop it."`
 }
 
 type readListIn struct {
@@ -372,7 +384,7 @@ func nonNull(props map[string]*jsonschema.Schema, names ...string) {
 var (
 	directions = []string{"up", "down", "left", "right"}
 	outcomes   = []string{"done", "failed", "partial", "cancelled"}
-	stepTools  = []string{"tap", "type", "swipe", "pinch", "drag", "key", "launch", "phone_tap", "phone_type", "phone_swipe", "phone_pinch", "phone_drag", "phone_key", "phone_launch"}
+	stepTools  = []string{"tap", "type", "swipe", "pinch", "drag", "key", "launch", "wait_for", "phone_tap", "phone_type", "phone_swipe", "phone_pinch", "phone_drag", "phone_key", "phone_launch", "phone_wait_for"}
 )
 
 func patchSwipe(p map[string]*jsonschema.Schema) {
@@ -554,7 +566,11 @@ func (s *Server) addTools(srv *sdk.Server, remote bool) {
 		})
 
 	sdk.AddTool(srv, &sdk.Tool{Name: "phone_batch", Title: "Run several steps",
-		Description: "Run up to 50 tap, type, swipe, pinch, drag, key and launch steps in order, each settling before the next; returns one result per step and stops at the first step that is not settled (approval_pending, uncertain or an error; a screen that kept moving, settle: timeout or live, does not stop it) or whose tap left a switch or checkbox as it was. " +
+		Description: "Run up to 50 tap, type, swipe, pinch, drag, key, launch and wait_for steps in order, each settling before the next; returns one result per step and stops at the first step that is not settled (approval_pending, uncertain or an error; a screen that kept moving, settle: timeout or live, does not stop it) or whose tap left a switch or checkbox as it was. " +
+			"A step can decide by the screen it starts from, so you need not stop to look: find names its element by text instead of ref; if_shown, if_not_shown, if_on and if_off run it only when the screen meets them, and skip it otherwise; a swipe with until swipes until a text shows; wait_for waits for text. " +
+			"find, until and wait_for stop the batch when their text is not there (find also when it matches several elements, listing their refs); a skipped step does not. " +
+			"For example, scroll Settings to a switch and turn it on only if it is off: [{\"tool\":\"launch\",\"app\":\"Settings\"},{\"tool\":\"swipe\",\"direction\":\"up\",\"until\":\"Bluetooth\"},{\"tool\":\"tap\",\"find\":\"Bluetooth\",\"role\":\"switch\",\"if_off\":\"Bluetooth\"}]. " +
+			"All steps share the call's 45 s, waits and every swipe of until included; when they run out, the result names the steps not done. " +
 			"If a step returns approval_pending, repeat that step alone (with its approval_id), then continue.",
 		InputSchema: schema[batchIn](func(p map[string]*jsonschema.Schema) {
 			item := p["steps"].Items
@@ -564,9 +580,14 @@ func (s *Server) addTools(srv *sdk.Server, remote bool) {
 			patchDrag(item.Properties)
 			bounds(item.Properties["duration_ms"], 80, gateway.MaxDragMoveMS)
 			patchSettle(item.Properties)
-			nonNull(item.Properties, "x", "y")
+			nonNull(item.Properties, "x", "y", "any", "area")
 			enum(item.Properties["key"], gateway.KeyNames()...)
-			max := 50
+			enum(item.Properties["role"], gateway.RoleNames()...)
+			bounds(item.Properties["max_swipes"], 1, gateway.MaxUntilSwipes)
+			bounds(item.Properties["timeout_ms"], 0, 45000)
+			texts := gateway.MaxWaitTexts
+			item.Properties["any"].MaxItems = &texts
+			max := gateway.MaxBatchSteps
 			p["steps"].MaxItems = &max
 		}), Annotations: acting},
 		func(ctx context.Context, req *sdk.CallToolRequest, in batchIn) (*sdk.CallToolResult, any, error) {
@@ -575,7 +596,13 @@ func (s *Server) addTools(srv *sdk.Server, remote bool) {
 				a := gateway.Action{Tool: strings.TrimPrefix(st.Tool, "phone_"), Ref: st.Ref, LongPress: st.LongPress, Text: st.Text,
 					Append: st.Append, Submit: st.Submit, Direction: strings.ToLower(st.Direction), From: st.From.screen(), To: st.To.screen(),
 					DurationMS: st.DurationMS, Scale: st.Scale, Rotation: st.Rotation, Via: waypoints(st.Via), HoldMS: st.HoldMS, PauseMS: st.PauseMS, Key: st.Key, App: st.App, Language: st.Language, Region: st.Region, Intent: st.Intent, ApprovalID: st.ApprovalID,
-					Settle: settleArg(st.SettleMS)}
+					Settle: settleArg(st.SettleMS),
+					// The texts stay as given: the gateway trims them, and
+					// refuses a blank one rather than run without it.
+					Find: st.Find, Role: strings.ToLower(strings.TrimSpace(st.Role)),
+					If:    gateway.Cond{Shown: st.IfShown, NotShown: st.IfNotShown, On: st.IfOn, Off: st.IfOff},
+					Until: st.Until, MaxSwipes: st.MaxSwipes,
+					Any: st.Any, Gone: st.Gone, Area: st.Area.screen(), TimeoutMS: st.TimeoutMS}
 				if res := pointArg(st.X, st.Y, &a.Point); res != nil {
 					return res, nil, nil
 				}
