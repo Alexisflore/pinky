@@ -2,6 +2,10 @@
 
 What changed for people in each release of Pinky, newest first. A version is the release's date in Asia/Shanghai and that day's count: 2026.1107.2 is the second release of 7 November 2026. Notes wait under "Unreleased" until the next release takes them; see [docs/RELEASING.md](docs/RELEASING.md).
 
+## Unreleased
+
+- Agents can do more in one `phone_batch` call: a step can find the element it acts on by its text, run only when some text shows or doesn't, or when a switch is on or off, swipe until some text appears, or wait for some text. Every step still goes through your rules and approvals, and the batch stops at a step that can't find what it looks for. Thanks @zerone0x for suggesting it.
+
 ## 2026.1205.7 (2026-12-05)
 
 - On iPhones with iOS 27 or later, steps such as a tap that opens or closes a page now end sooner: about 0.6 s after the screen stops changing, where they took up to 1.5 s. Pinky now tells from the screen's picture itself that it holds still, not only from the sizes of the video's frames. Thanks @CharlesDaiii for reporting it.
