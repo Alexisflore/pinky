@@ -507,6 +507,15 @@ type TextReader interface {
 	ReadsText() bool
 }
 
+// LanguageReporter is a Device that knows the language its phone is set
+// to, as the gateway needs it to read pictures of the screen with OCR in
+// the order the driver reads them (ocr.LanguagesFor). Language returns at
+// once what the driver last read, a tag such as "ja-JP" or "zh-Hans", or
+// "" while it is not known.
+type LanguageReporter interface {
+	Language() string
+}
+
 // FrameShooter is a Device whose screenshots are slow where a frame of its
 // live video is not: an iPhone over Wi-Fi, whose screenshot is a PNG of up
 // to 15 MB. ScreenshotFromFrame returns the screen taken from frame (a

@@ -41,6 +41,7 @@ func OpenAccessibility(ctx context.Context, info driver.Info) (*AXDevice, error)
 		return nil, err
 	}
 	d := &Device{info: info, l: l, done: make(chan struct{}), openedAt: time.Now()}
+	d.lang = d.newLanguages()
 	d.info.Backend = backendAccessibility
 	d.reconnect = d.reconnectAX
 	png, err := d.ScreenshotPNG(ctx)
@@ -56,7 +57,10 @@ func OpenAccessibility(ctx context.Context, info driver.Info) (*AXDevice, error)
 	// Screenshots are the screen the right way up, so they are its size;
 	// each read takes it again from its screenshot (observeInspector).
 	d.scr = screenInfo{Width: cfg.Width, Height: cfg.Height, Scale: 1}
-	// Connect the accessibility daemon now; its first walk is slow.
+	// Read the phone's language and load OCR's models for it, as every read
+	// takes OCR here; and connect the accessibility daemon, whose first walk
+	// is slow.
+	d.lang.Refresh()
 	go func() {
 		c, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()

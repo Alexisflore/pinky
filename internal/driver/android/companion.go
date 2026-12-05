@@ -322,8 +322,10 @@ func (d *Device) AgentWorking(on bool) {
 		k.stopped = false
 		k.evMu.Unlock()
 		go d.warmCompanion()
-		// The task's first read may need OCR: load its models meanwhile.
-		ocrWarm()
+		// The task's first read may need OCR: read the phone's language,
+		// which the person may have changed, and load the models for it
+		// meanwhile.
+		d.lang.Refresh()
 	} else {
 		go d.restCompanion(first)
 	}

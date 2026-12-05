@@ -308,6 +308,32 @@ func lockdownLocale(ctx context.Context, e goios.DeviceEntry) (string, error) {
 	})
 }
 
+// lockdownLanguage reads the language the phone is set to from lockdown:
+// the first of its preferred languages ("ja", "zh-Hans"), or else its
+// locale's ("en_US" gives "en").
+func lockdownLanguage(ctx context.Context, e goios.DeviceEntry) (string, error) {
+	return bounded(ctx, lockdownTimeout, func() (string, error) {
+		conn, err := goios.ConnectLockdownWithSession(e)
+		if err != nil {
+			return "", err
+		}
+		defer conn.Close()
+		if v, err := conn.GetValueForDomain("Language", "com.apple.international"); err == nil {
+			if s, _ := v.(string); s != "" {
+				return s, nil
+			}
+		}
+		v, err := conn.GetValueForDomain("Locale", "com.apple.international")
+		if err != nil {
+			return "", err
+		}
+		if s, _ := v.(string); phoneLanguage(s) != "" {
+			return phoneLanguage(s), nil
+		}
+		return "", errors.New("lockdown has no language")
+	})
+}
+
 // LaunchLocale implements driver.LocaleLauncher.
 func (a *AXDevice) LaunchLocale(ctx context.Context, app string, loc driver.Locale) (func(context.Context) error, error) {
 	return a.d.LaunchLocale(ctx, app, loc)

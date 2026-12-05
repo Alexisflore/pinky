@@ -2745,7 +2745,7 @@ func (g *Gateway) screenshot(ctx context.Context, d *device, s *screen.Screen) (
 	if err != nil {
 		return nil, shotCover{}, err
 	}
-	img, codes, ok := g.coverCodes(img, true, s, after)
+	img, codes, ok := g.coverCodes(img, true, screenLanguages(dev), s, after)
 	if !ok {
 		return nil, shotCover{}, errCodeShot
 	}

@@ -417,6 +417,7 @@ func (b *Background) ObserveWithText(ctx context.Context, opt driver.ObserveOpti
 			changed, ok := b.d.comp.windowSince(b.display, since)
 			return changed || !ok
 		},
+		langs: b.d.lang.Languages,
 	})
 	b.d.textLog.note(b.d.cfg.logf, b.d.info.ID, st)
 	return s, st, nil

@@ -48,10 +48,13 @@ const wakeTimeout = 20 * time.Second
 // AgentWorking implements driver.WorkWatcher: while an agent works on the
 // phone it never rests, and settling reads the stream's pictures too
 // (picture.go), which startStream has a new stream grade from its start.
+// An agent that starts working has the phone's language read again, as
+// the person may have changed it (ocr.Phone).
 func (d *Device) AgentWorking(on bool) {
 	d.working.Store(on)
 	if on {
 		d.markUsed()
+		d.lang.Refresh()
 	}
 	d.mu.Lock()
 	if d.m != nil {

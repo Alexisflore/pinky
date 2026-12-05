@@ -6,12 +6,14 @@
 package ocr
 
 import (
+	"context"
 	_ "embed"
 	"image"
 	"math"
 	"slices"
 	"strings"
 	"sync"
+	"time"
 	"unicode"
 
 	"github.com/DIYgod/pinky/internal/screen"
@@ -34,8 +36,48 @@ type Options struct {
 	AutoLanguage bool
 }
 
-// Languages are the languages Pinky reads, in priority order.
+// Languages are the languages Pinky reads a phone's screen in, in priority
+// order, when the phone is in Chinese or English, in a language Vision does
+// not read, or in one Pinky does not know (LanguagesFor). Windows reads
+// every phone in the first of them that is installed.
 var Languages = []string{"zh-Hans", "zh-Hant", "en-US"}
+
+// visionFirst names, by ISO 639 code, the languages other than Chinese and
+// English that Vision's accurate recognizer reads (revision 3, macOS 13
+// and later), each as the tag that goes first among a phone's languages
+// when the phone is set to it. Android names Indonesian "in".
+var visionFirst = map[string]string{
+	"ja": "ja-JP", "ko": "ko-KR",
+	"fr": "fr-FR", "de": "de-DE", "es": "es-ES", "pt": "pt-BR", "it": "it-IT",
+	"nl": "nl-NL", "da": "da-DK", "sv": "sv-SE", "no": "no-NO", "nb": "nb-NO", "nn": "nn-NO",
+	"fi": "fi-FI", "pl": "pl-PL", "cs": "cs-CZ", "ro": "ro-RO", "tr": "tr-TR",
+	"id": "id-ID", "in": "id-ID", "ms": "ms-MY", "vi": "vi-VT",
+	"ru": "ru-RU", "uk": "uk-UA", "th": "th-TH", "ar": "ar-SA", "hi": "hi-IN", "mr": "mr-IN",
+}
+
+// LanguagesFor returns the languages to read a phone's screen in, in
+// priority order, for the phone's language: a tag or locale such as "ja",
+// "ja-JP", "ja_JP" or "zh-Hant-TW", or "" when it is not known.
+//
+// Vision reads with the model of the first language it has, and that
+// model reads its own script and Latin letters (Chinese and Japanese read
+// each other's characters too). Measured on macOS 27 (docs/notes/android.md,
+// "OCR languages"): with Chinese first it reads Chinese and Japanese right,
+// English with a slip in one line in fifteen ("Sharea" for "Shared"),
+// European accents poorly, and next to no Korean, Thai, Arabic, Cyrillic
+// or Devanagari; with English first it reads no Chinese or Japanese at
+// all. So a phone in another language Vision reads has that one first,
+// then Languages. A phone in English keeps Chinese first, as English first
+// would lose every Chinese line it shows; so do phones in Chinese and in
+// languages Vision does not read.
+func LanguagesFor(phone string) []string {
+	lang, _, _ := strings.Cut(strings.ReplaceAll(phone, "_", "-"), "-")
+	first, ok := visionFirst[strings.ToLower(lang)]
+	if !ok {
+		return Languages
+	}
+	return append([]string{first}, Languages...)
+}
 
 // MinConfidence is the confidence below which a line is left out of the
 // screen.
@@ -56,25 +98,146 @@ func RecognizeImage(img image.Image, opt Options) ([]Line, error) {
 }
 
 // warmPicture is a small picture of "Pinky 拼读 42": English, Chinese and
-// digits, so that a recognition of it loads every model a screen needs.
+// digits, so that a recognition of it loads what reading a screen needs.
 //
 //go:embed warm.png
 var warmPicture []byte
 
-var warmOnce sync.Once
+// warmed holds the first languages Warm has loaded the models for.
+var warmed sync.Map
 
-// Warm loads the recognizer's models in the background, once per process,
-// so that the first screen read with OCR need not wait for them. Vision
-// takes 0.1 to 0.2 s for that while macOS keeps the models it compiled,
-// and 13 to 15 s when it has dropped them (seen after builds and on a Mac
-// that had not run OCR for a while).
-func Warm() {
+// Warm loads the recognizer's models for reading in langs (Languages when
+// empty) in the background, so that the first screen read with OCR need
+// not wait for them: once per process for each first language, whose
+// model Vision reads with. Vision takes 0.1 to 0.6 s for that while macOS
+// keeps the models it compiled, and 13 to 17 s when it has dropped them
+// (seen after builds and on a Mac that had not run OCR for a while).
+func Warm(langs []string) {
+	if len(langs) == 0 {
+		langs = Languages
+	}
 	if Supported() != nil {
 		return
 	}
-	warmOnce.Do(func() {
-		go func() { _, _ = Recognize(warmPicture, Options{Languages: Languages}) }()
-	})
+	if _, done := warmed.LoadOrStore(langs[0], true); done {
+		return
+	}
+	go func() { _, _ = Recognize(warmPicture, Options{Languages: langs}) }()
+}
+
+// Phone keeps the languages to read one phone's screen in (LanguagesFor
+// its language). It reads the phone's language in the background, so that
+// no screen read waits for it: when the driver asks (Refresh), at its
+// first use, again once what it read is phoneStale old, and phoneRetry
+// after a read that failed. After each read it warms the recognizer for
+// the phone's languages. A nil *Phone reads in Languages.
+type Phone struct {
+	read func(context.Context) (string, error)
+	warm func([]string)
+
+	mu      sync.Mutex
+	lang    string    // the phone's language as last read; "" before
+	langs   []string  // LanguagesFor(lang)
+	readAt  time.Time // when the last read ended; zero before the first
+	failed  bool      // the last read failed or found no language
+	reading bool
+}
+
+// How often Phone reads a phone's language, and how long a read may take.
+const (
+	phoneStale   = 5 * time.Minute
+	phoneRetry   = 30 * time.Second
+	phoneTimeout = 10 * time.Second
+)
+
+// phoneNow is Phone's clock (tests set it).
+var phoneNow = time.Now
+
+// NewPhone returns a Phone for a phone whose language read returns, as
+// LanguagesFor takes it ("ja-JP", "zh-Hans-CN"); read is nil when there is
+// no way to know it. warm loads the recognizer's models for a phone's
+// languages (Warm); nil loads nothing.
+func NewPhone(read func(context.Context) (string, error), warm func([]string)) *Phone {
+	return &Phone{read: read, warm: warm, langs: Languages}
+}
+
+// Language returns the phone's language as last read: "" before a read
+// succeeded.
+func (p *Phone) Language() string {
+	lang, _ := p.current()
+	return lang
+}
+
+// Languages returns the languages to read the phone's screen in: those of
+// its language as last read, Languages before. Callers must not change
+// the slice.
+func (p *Phone) Languages() []string {
+	_, langs := p.current()
+	return langs
+}
+
+// current returns what Language and Languages do, and starts a read of
+// the phone's language when one is due.
+func (p *Phone) current() (string, []string) {
+	if p == nil {
+		return "", Languages
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	due := phoneStale
+	if p.failed {
+		due = phoneRetry
+	}
+	if p.readAt.IsZero() || phoneNow().Sub(p.readAt) >= due {
+		p.startLocked()
+	}
+	return p.lang, p.langs
+}
+
+// Refresh reads the phone's language again now, in the background, and
+// then warms the recognizer for its languages; with no way to read it, it
+// warms it for Languages. Drivers call it as a phone opens and as an agent
+// starts working on it, since the person may have changed the phone's
+// language in between.
+func (p *Phone) Refresh() {
+	if p == nil {
+		return
+	}
+	if p.read == nil {
+		if p.warm != nil {
+			p.warm(Languages)
+		}
+		return
+	}
+	p.mu.Lock()
+	p.startLocked()
+	p.mu.Unlock()
+}
+
+// startLocked starts a read of the phone's language, unless one runs.
+// Callers hold p.mu.
+func (p *Phone) startLocked() {
+	if p.read == nil || p.reading {
+		return
+	}
+	p.reading = true
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), phoneTimeout)
+		lang, err := p.read(ctx)
+		cancel()
+		lang = strings.TrimSpace(lang)
+		p.mu.Lock()
+		p.reading, p.readAt = false, phoneNow()
+		p.failed = err != nil || lang == ""
+		if !p.failed {
+			p.lang, p.langs = lang, LanguagesFor(lang)
+		}
+		langs := p.langs
+		p.mu.Unlock()
+		if p.warm != nil {
+			p.warm(langs)
+		}
+	}()
 }
 
 // Rect is a line's box in a w x h screen.
@@ -118,11 +281,12 @@ func Extras(els []screen.Element, lines []Line, w, h int) []screen.Element {
 // t is one character, no digit, that fills a good part of a control with a
 // label (a quarter of its width and of its height at least), which is the
 // control's icon. On the iPhone 17e Simulator (iOS 27.0, 2026-12-04),
-// with Chinese first among Languages, Vision read English with slips at
-// confidence 0.5, "Sharea" on a tab "Shared", "no file selectea" on a
-// button "Choose File, no file selected", "Q Search" on a search field's
-// magnifying glass and placeholder, and icons as "口" (Safari's Tabs
-// button) and "十" (a plus): lines repeating what the elements say.
+// with Chinese first, as phones in Chinese and English read (LanguagesFor),
+// Vision read English with slips at confidence 0.5, "Sharea" on a tab
+// "Shared", "no file selectea" on a button "Choose File, no file
+// selected", "Q Search" on a search field's magnifying glass and
+// placeholder, and icons as "口" (Safari's Tabs button) and "十" (a plus):
+// lines repeating what the elements say.
 func says(e screen.Element, t string, r screen.Rect) bool {
 	label := norm(e.Label)
 	if strings.Contains(label, t) {

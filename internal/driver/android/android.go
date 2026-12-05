@@ -727,6 +727,7 @@ func (p *Provider) OpenDevice(ctx context.Context, id string) (*Device, error) {
 	d := newDevice(cfg, info, bestProps)
 	d.phoneID = id
 	d.useManuals(p.manual)
+	d.lang = d.newLanguages()
 	return d, nil
 }
 

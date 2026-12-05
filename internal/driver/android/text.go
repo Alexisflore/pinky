@@ -45,6 +45,43 @@ var (
 	ocrWarm      = ocr.Warm
 )
 
+// newLanguages returns what keeps the languages OCR reads d's screen in:
+// the phone's language, read with getprop in the background (ocr.Phone),
+// and the recognizer's models warmed for them.
+func (d *Device) newLanguages() *ocr.Phone {
+	return ocr.NewPhone(d.readLanguage, func(langs []string) { ocrWarm(langs) })
+}
+
+// readLanguage reads the language the phone is set to: its system locale
+// ("ja-JP", "zh-Hans-CN"), or else the one it came with.
+func (d *Device) readLanguage(ctx context.Context) (string, error) {
+	out, err := d.sh(ctx, "getprop persist.sys.locale; getprop ro.product.locale")
+	if err != nil {
+		return "", err
+	}
+	return firstLocale(out), nil
+}
+
+// firstLocale is the first locale getprop printed, of persist.sys.locale
+// and ro.product.locale; "" when it printed none.
+func firstLocale(out string) string {
+	if f := strings.Fields(out); len(f) > 0 {
+		return f[0]
+	}
+	return ""
+}
+
+// Language implements driver.LanguageReporter.
+func (d *Device) Language() string { return d.lang.Language() }
+
+// Language implements driver.LanguageReporter: the phone's.
+func (b *Background) Language() string { return b.d.Language() }
+
+var (
+	_ driver.LanguageReporter = (*Device)(nil)
+	_ driver.LanguageReporter = (*Background)(nil)
+)
+
 // frameSlack is how far a frame's aspect ratio may be from the screen's:
 // the encoder rounds the video's size to a multiple of 8 or 16.
 const frameSlack = 0.02
@@ -65,6 +102,9 @@ type textSource struct {
 	// moved reports whether another window may have come to the front
 	// since the tree was read, at since, from app.
 	moved func(ctx context.Context, since time.Time, app screen.App) bool
+	// langs returns the languages to read the screen in (ocr.Phone); nil:
+	// ocr.Languages.
+	langs func() []string
 }
 
 // TextStats say what a read did about OCR, for diagnostics (androidctl).
@@ -114,12 +154,16 @@ func addText(ctx context.Context, s *screen.Screen, sc textScan, opt driver.Obse
 		st.Skipped = "another window came to the front"
 		return st
 	}
+	langs := ocr.Languages
+	if src.langs != nil {
+		langs = src.langs()
+	}
 	t = time.Now()
 	var lines []ocr.Line
 	if pic.img != nil {
-		lines, err = ocrImage(pic.img, ocr.Options{Languages: ocr.Languages})
+		lines, err = ocrImage(pic.img, ocr.Options{Languages: langs})
 	} else {
-		lines, err = ocrEncoded(pic.png, ocr.Options{Languages: ocr.Languages})
+		lines, err = ocrEncoded(pic.png, ocr.Options{Languages: langs})
 	}
 	st.OCR = time.Since(t)
 	if err != nil {

@@ -2,6 +2,7 @@ package ocr
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"image"
 	"image/color"
@@ -9,7 +10,9 @@ import (
 	"image/png"
 	"os"
 	"runtime"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -288,6 +291,69 @@ func TestRecognizeChinese(t *testing.T) {
 	}
 }
 
+// TestRecognizePhoneLanguages reads lines drawn with fonts of macOS in the
+// languages of phones set to them (LanguagesFor): Korean and Russian, of
+// which Vision read nothing with Chinese first (Languages) on macOS 27,
+// Japanese, and Chinese on a phone in Japanese, which Japanese first still
+// reads (docs/notes/android.md, "OCR languages").
+func TestRecognizePhoneLanguages(t *testing.T) {
+	if Supported() != nil {
+		t.Skip("no OCR here")
+	}
+	for _, c := range []struct{ phone, font, line string }{
+		{"ko-KR", "/System/Library/Fonts/AppleSDGothicNeo.ttc", "개인정보 보호 및 보안"},
+		{"ru-RU", "/System/Library/Fonts/Supplemental/Arial.ttf", "Конфиденциальность и безопасность"},
+		{"ja-JP", "/System/Library/Fonts/ヒラギノ角ゴシック W3.ttc", "ホーム画面とアプリライブラリ"},
+		{"ja-JP", "/System/Library/Fonts/Hiragino Sans GB.ttc", "搜索联系人、群聊、聊天记录"},
+	} {
+		img := fontImage(t, c.font, c.line)
+		if img == nil {
+			continue
+		}
+		langs := LanguagesFor(c.phone)
+		lines, err := RecognizeImage(img, Options{Languages: langs})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, l := range lines {
+			got = append(got, l.Text)
+		}
+		if len(got) != 1 || norm(got[0]) != norm(c.line) {
+			t.Errorf("%s: read %q in %v, want %q", c.phone, got, langs, c.line)
+		}
+	}
+}
+
+// fontImage draws a line of text, black on white, with a font of macOS
+// (the first of a collection); nil, after a log, without the font.
+func fontImage(t *testing.T, path, line string) image.Image {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Logf("no font %s: %v", path, err)
+		return nil
+	}
+	coll, err := opentype.ParseCollection(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := coll.Font(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	face, err := opentype.NewFace(f, &opentype.FaceOptions{Size: 36, DPI: 96})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer face.Close()
+	img := image.NewRGBA(image.Rect(0, 0, 1080, 240))
+	draw.Draw(img, img.Bounds(), image.White, image.Point{}, draw.Src)
+	d := &font.Drawer{Dst: img, Src: image.Black, Face: face, Dot: fixed.P(40, 140)}
+	d.DrawString(line)
+	return img
+}
+
 // TestWarmPicture checks that the picture Warm reads has text in it.
 func TestWarmPicture(t *testing.T) {
 	if Supported() != nil {
@@ -297,8 +363,132 @@ func TestWarmPicture(t *testing.T) {
 	if err != nil || len(lines) == 0 {
 		t.Fatalf("Recognize(warm.png) = %v, %v", lines, err)
 	}
-	Warm()
-	Warm()
+	Warm(nil)
+	Warm(Languages)
+}
+
+func TestLanguagesFor(t *testing.T) {
+	then := func(first string) []string { return append([]string{first}, Languages...) }
+	for _, c := range []struct {
+		phone string
+		want  []string
+	}{
+		{"", Languages},
+		{"en", Languages},
+		{"en-GB", Languages},
+		{"zh-Hans-CN", Languages},
+		{"zh-Hant-TW", Languages},
+		{"zh_TW", Languages},
+		{"yue-Hant", Languages},
+		{"he", Languages}, // Vision reads no Hebrew
+		{"el-GR", Languages},
+		{"ja", then("ja-JP")},
+		{"ja-JP", then("ja-JP")},
+		{"ja_JP", then("ja-JP")},
+		{"JA", then("ja-JP")},
+		{"ko-KR", then("ko-KR")},
+		{"fr-CA", then("fr-FR")},
+		{"pt-PT", then("pt-BR")},
+		{"vi", then("vi-VT")},
+		{"in-ID", then("id-ID")}, // Android's code for Indonesian
+		{"nb", then("nb-NO")},
+		{"ar-EG", then("ar-SA")},
+		{"th-TH", then("th-TH")},
+		{"ru", then("ru-RU")},
+	} {
+		if got := LanguagesFor(c.phone); !slices.Equal(got, c.want) {
+			t.Errorf("LanguagesFor(%q) = %v, want %v", c.phone, got, c.want)
+		}
+	}
+	if want := []string{"zh-Hans", "zh-Hant", "en-US"}; !slices.Equal(Languages, want) {
+		t.Fatalf("Languages = %v, want %v", Languages, want)
+	}
+}
+
+// TestPhone follows a phone's language through reads that succeed, fail
+// and come due, on a clock of the test's.
+func TestPhone(t *testing.T) {
+	now := time.Unix(1_000_000, 0)
+	var clock sync.Mutex
+	phoneNow = func() time.Time { clock.Lock(); defer clock.Unlock(); return now }
+	t.Cleanup(func() { phoneNow = time.Now })
+	later := func(d time.Duration) { clock.Lock(); now = now.Add(d); clock.Unlock() }
+
+	type answer struct {
+		lang string
+		err  error
+	}
+	answers := make(chan answer)
+	warmed := make(chan []string, 8)
+	p := NewPhone(func(ctx context.Context) (string, error) {
+		a := <-answers
+		return a.lang, a.err
+	}, func(langs []string) { warmed <- langs })
+	reading := func() bool { p.mu.Lock(); defer p.mu.Unlock(); return p.reading }
+	read := func(a answer, first string) {
+		t.Helper()
+		answers <- a
+		if w := <-warmed; w[0] != first {
+			t.Fatalf("warmed %v after reading %q, want %s first", w, a.lang, first)
+		}
+		if reading() {
+			t.Fatal("still reading")
+		}
+	}
+
+	// The first use reads the language; until then, Languages.
+	if got := p.Languages(); !slices.Equal(got, Languages) || !reading() {
+		t.Fatalf("first Languages = %v, reading %v", got, reading())
+	}
+	p.Refresh() // one read at a time
+	read(answer{lang: "ja-JP"}, "ja-JP")
+	if p.Language() != "ja-JP" || p.Languages()[0] != "ja-JP" || reading() {
+		t.Fatalf("after a read: %q %v, reading %v", p.Language(), p.Languages(), reading())
+	}
+
+	// Read again once stale; a read that fails keeps the language, and
+	// the next comes sooner.
+	later(phoneStale - time.Second)
+	p.Language()
+	if reading() {
+		t.Fatal("read again before it was stale")
+	}
+	later(time.Second)
+	if p.Language() != "ja-JP" || !reading() {
+		t.Fatal("no read once stale")
+	}
+	read(answer{err: errors.New("lockdown: no answer")}, "ja-JP")
+	if p.Language() != "ja-JP" || reading() {
+		t.Fatalf("after a failed read: %q, reading %v", p.Language(), reading())
+	}
+	later(phoneRetry)
+	p.Languages()
+	if !reading() {
+		t.Fatal("no read after a failed one")
+	}
+	read(answer{lang: "ko_KR"}, "ko-KR")
+
+	// Refresh reads at once; a read that finds no language changes nothing.
+	p.Refresh()
+	if !reading() {
+		t.Fatal("Refresh did not read")
+	}
+	read(answer{lang: " "}, "ko-KR")
+	if p.Language() != "ko_KR" {
+		t.Fatalf("Language = %q", p.Language())
+	}
+
+	// No way to read the language: Languages, warmed by Refresh.
+	q := NewPhone(nil, func(langs []string) { warmed <- langs })
+	q.Refresh()
+	if w := <-warmed; !slices.Equal(w, Languages) || !slices.Equal(q.Languages(), Languages) || q.Language() != "" {
+		t.Fatalf("without a reader: warmed %v, Languages %v", w, q.Languages())
+	}
+	var none *Phone
+	none.Refresh()
+	if !slices.Equal(none.Languages(), Languages) || none.Language() != "" {
+		t.Fatal("a nil Phone reads in other languages")
+	}
 }
 
 func TestJoinWords(t *testing.T) {

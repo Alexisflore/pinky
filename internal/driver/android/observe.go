@@ -51,6 +51,7 @@ func (d *Device) ObserveWithText(ctx context.Context, opt driver.ObserveOptions)
 	src := textSource{
 		shot:  d.screencap,
 		moved: d.movedSince(0),
+		langs: d.lang.Languages,
 	}
 	if d.info.Connection != "usb" {
 		// Over Wi-Fi a screenshot's PNG (1 to 2 MB) takes seconds to come,

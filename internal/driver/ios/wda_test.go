@@ -15,12 +15,15 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/DIYgod/pinky/internal/driver"
+	"github.com/DIYgod/pinky/internal/ocr"
 	"github.com/DIYgod/pinky/internal/screen"
 	goios "github.com/danielpaulus/go-ios/ios"
 	"github.com/danielpaulus/go-ios/ios/installationproxy"
@@ -757,14 +760,27 @@ func TestBackButtonSplitView(t *testing.T) {
 	}
 }
 
-// Opening an iPhone loads the OCR models in the background: an agent's
-// first read comes with OCR, and would otherwise wait while macOS compiles
-// them for a program that has not used them yet.
+// Opening an iPhone reads its language and loads the OCR models for it in
+// the background: an agent's first read comes with OCR, and would
+// otherwise wait while macOS compiles them for a program that has not used
+// them yet. Reads then go in the phone's languages, and an agent that
+// starts working has the language read again.
 func TestWDAOpenWarmsOCR(t *testing.T) {
-	warmed := 0
+	warmed := make(chan []string, 4)
 	old := ocrWarm
-	ocrWarm = func() { warmed++ }
+	ocrWarm = func(langs []string) { warmed <- langs }
 	defer func() { ocrWarm = old }()
+	warm := func(first string) {
+		t.Helper()
+		select {
+		case langs := <-warmed:
+			if langs[0] != first {
+				t.Fatalf("warmed %v, want %s first", langs, first)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("OCR not warmed")
+		}
+	}
 	f := &fakeWDA{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/wda/screen") {
@@ -774,12 +790,39 @@ func TestWDAOpenWarmsOCR(t *testing.T) {
 		f.ServeHTTP(w, r)
 	}))
 	defer srv.Close()
-	d, err := openWDA(context.Background(), driver.Info{ID: "sim"}, newWDAURL(srv.URL, ""), goios.DeviceEntry{}, nil)
-	if err != nil {
-		t.Fatal(err)
+	open := func(lang func(context.Context) (string, error)) *WDADevice {
+		t.Helper()
+		d, err := openWDA(context.Background(), driver.Info{ID: "sim"}, newWDAURL(srv.URL, ""), goios.DeviceEntry{}, nil, lang)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { d.Close() })
+		return d
 	}
-	defer d.Close()
-	if warmed != 1 {
-		t.Fatalf("OCR warmed %d times, want once", warmed)
+
+	// No way to know the language: Pinky's languages.
+	d := open(nil)
+	warm(ocr.Languages[0])
+	if d.Language() != "" || !slices.Equal(d.lang.Languages(), ocr.Languages) {
+		t.Fatalf("without a language: %q %v", d.Language(), d.lang.Languages())
+	}
+
+	var lang atomic.Value
+	lang.Store("ja-JP")
+	d = open(func(context.Context) (string, error) { return lang.Load().(string), nil })
+	warm("ja-JP")
+	if d.Language() != "ja-JP" || !slices.Equal(d.lang.Languages(), ocr.LanguagesFor("ja-JP")) {
+		t.Fatalf("in Japanese: %q %v", d.Language(), d.lang.Languages())
+	}
+	lang.Store("ko-KR")
+	d.AgentWorking(true)
+	warm("ko-KR")
+	if d.Language() != "ko-KR" {
+		t.Fatalf("after the language changed: %q", d.Language())
+	}
+	select {
+	case langs := <-warmed:
+		t.Fatalf("warmed again: %v", langs)
+	default:
 	}
 }

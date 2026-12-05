@@ -567,7 +567,15 @@ func (p *SimProvider) Open(ctx context.Context, id string) (driver.Device, error
 		case <-octx.Done():
 		}
 	}()
-	d, err := openWDA(octx, info, newWDAURL(run.url(), run.mjpegURL()), goios.DeviceEntry{}, nil)
+	// The Simulator's language is the first of its preferred languages,
+	// which the person may change in its Settings (simLanguages).
+	lang := func(context.Context) (string, error) {
+		if langs := simLanguages(p.deviceSet(), id); len(langs) > 0 {
+			return langs[0], nil
+		}
+		return "", errors.New("the simulator names no language")
+	}
+	d, err := openWDA(octx, info, newWDAURL(run.url(), run.mjpegURL()), goios.DeviceEntry{}, nil, lang)
 	if err != nil {
 		if ended, why := run.exited(); ended {
 			err = why
