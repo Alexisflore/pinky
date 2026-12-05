@@ -54,21 +54,6 @@ import (
 	unorm "golang.org/x/text/unicode/norm"
 )
 
-// nsStrings reads an NSArray of NSString.
-func nsStrings(a objc.ID) []string {
-	if a == 0 {
-		return nil
-	}
-	v := &vision
-	n := objc.Send[uint64](a, v.count)
-	out := make([]string, 0, n)
-	for i := uint64(0); i < n; i++ {
-		s := a.Send(v.objectAtIndex, i)
-		out = append(out, goString(objc.Send[uintptr](s, v.utf8)))
-	}
-	return out
-}
-
 func TestMeasureProbe(t *testing.T) {
 	if err := loadVision(); err != nil {
 		t.Fatal(err)

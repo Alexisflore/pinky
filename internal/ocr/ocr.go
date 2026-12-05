@@ -29,8 +29,10 @@ type Line struct {
 
 // Options tune a recognition.
 type Options struct {
-	Fast      bool     // the fast recognizer: lower accuracy, no language correction
-	Languages []string // in priority order, e.g. "zh-Hans", "en-US"
+	Fast bool // the fast recognizer: lower accuracy, no language correction
+	// Languages are in priority order, e.g. "zh-Hans", "en-US". Vision gets
+	// those it lists as read on this Mac (keepReadable).
+	Languages []string
 	// AutoLanguage lets Vision detect the language. It can load extra
 	// models on the fly, which has taken over ten seconds.
 	AutoLanguage bool
@@ -43,9 +45,11 @@ type Options struct {
 var Languages = []string{"zh-Hans", "zh-Hant", "en-US"}
 
 // visionFirst names, by ISO 639 code, the languages other than Chinese and
-// English that Vision's accurate recognizer reads (revision 3, macOS 13
-// and later), each as the tag that goes first among a phone's languages
-// when the phone is set to it. Android names Indonesian "in".
+// English that Vision's accurate recognizer reads on macOS 27.2 (with its
+// default revision, 3), each as the tag that goes first among a phone's
+// languages when the phone is set to it, written as Vision lists it.
+// Older versions of macOS read fewer of them, and Vision gets only those
+// it lists (keepReadable). Android names Indonesian "in".
 var visionFirst = map[string]string{
 	"ja": "ja-JP", "ko": "ko-KR",
 	"fr": "fr-FR", "de": "de-DE", "es": "es-ES", "pt": "pt-BR", "it": "it-IT",
@@ -69,7 +73,9 @@ var visionFirst = map[string]string{
 // all. So a phone in another language Vision reads has that one first,
 // then Languages. A phone in English keeps Chinese first, as English first
 // would lose every Chinese line it shows; so do phones in Chinese and in
-// languages Vision does not read.
+// languages Vision does not read. On a Mac whose Vision does not read the
+// phone's language (older versions of macOS read fewer), Vision gets the
+// rest, Languages.
 func LanguagesFor(phone string) []string {
 	lang, _, _ := strings.Cut(strings.ReplaceAll(phone, "_", "-"), "-")
 	first, ok := visionFirst[strings.ToLower(lang)]
