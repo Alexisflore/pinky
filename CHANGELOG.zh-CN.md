@@ -2,7 +2,7 @@
 
 Pinky 每个版本给用户带来了哪些变化，最新的在最前面。版本号是发布当天的日期（Asia/Shanghai 时区）加上当天的序号：2026.1107.2 是 2026 年 11 月 7 日的第二个版本。还没发布的说明先放在“Unreleased”下面，由下一个版本带走。英文版见 [CHANGELOG.md](CHANGELOG.md)；发布流程见 [docs/RELEASING.md](docs/RELEASING.md)。
 
-## Unreleased
+## 2026.1205.7 (2026-12-05)
 
 - iOS 27 及以上的 iPhone 上，点开或关闭页面这类步骤结束得更快了：画面停下约 0.6 秒后这一步就结束，以前最多要 1.5 秒。Pinky 现在直接看屏幕画面判断是否停稳，不再只看视频帧的大小。感谢 @CharlesDaiii 反馈。
 
