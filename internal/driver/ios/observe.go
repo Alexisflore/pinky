@@ -110,8 +110,9 @@ type ObserveStats struct {
 	OCR         time.Duration
 	Total       time.Duration
 	// ProcessList and AppList are how long the read waited for the phone's
-	// process list and its app list, to name the app and tell web content
-	// from it; 0 when it had them already (appLookups).
+	// process list and its app list, to name the app, tell web content from
+	// it and find AssistiveTouch's process; 0 when it had them already
+	// (appLookups).
 	ProcessList time.Duration
 	AppList     time.Duration
 	Complete    bool  // the walk came back to its start

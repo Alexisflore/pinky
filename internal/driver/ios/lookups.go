@@ -9,11 +9,12 @@ import (
 )
 
 // appLookups follows what one screen read asked the phone for to name the
-// app on screen and tell web content from it: each read of the process
-// list, each wait for the app list, and how old the app list was when it
-// served as it was (catalogNow). A slow read's trace and log line then say
-// whether it waited for them (GitHub issue #276). Durations only: no app,
-// bundle id or path.
+// app on screen, tell web content from it and find AssistiveTouch's process
+// (firstAssistiveTouchList): each read of the process list, each wait for
+// the app list, and how old the app list was when it served as it was
+// (catalogNow). A slow read's trace and log line then say whether it
+// waited for them (GitHub issue #276). Durations only: no app, bundle id
+// or path.
 type appLookups struct {
 	mu     sync.Mutex
 	procs  []time.Duration // each read of the process list

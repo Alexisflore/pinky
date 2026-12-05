@@ -46,12 +46,17 @@ const assistiveTouchPath = "com.apple.assistivetouchd"
 // so the walk takes about twice as long as alone while that one runs.
 var atLimits = walkLimits{MaxElements: 80, Budget: 3 * time.Second}
 
+// atFirstList bounds the read's wait for the first list of the processes
+// (a var for tests). The list itself goes on, for the next read.
+var atFirstList = 2 * time.Second
+
 const (
 	// atRelist is how often the processes are listed again, for
 	// assistivetouchd starting or ending.
 	atRelist = 15 * time.Second
-	// atFirstList bounds the first list, which a read waits for.
-	atFirstList = 2 * time.Second
+	// atListTimeout bounds a list apart from a read, as the process list
+	// bounds its own (listProcesses).
+	atListTimeout = 5 * time.Second
 	// atWait bounds the wait for a read's look, once it has the app's tree.
 	atWait = time.Second
 	// atStale is how old a look of an earlier read may be.
@@ -106,32 +111,24 @@ type assistiveTouchWatch struct {
 	list func(context.Context) (map[uint64]string, error)
 }
 
-// prepareAssistiveTouch begins a read's look at AssistiveTouch: it lists
-// the processes for assistivetouchd, the first time while the read waits
-// and then in the background every atRelist, and asks for its application
-// element when it is not had yet. That request goes before the read's
-// others: a daemon's element may not come (docs/notes/ios.md), and then
-// the session answers nothing more. It returns a line for the read's trace
-// when it asked or leaves the process alone, and whether the session must
-// be dialed again for the read.
+// prepareAssistiveTouch begins a read's look at AssistiveTouch: the first
+// time, it lists the processes for assistivetouchd (firstAssistiveTouchList;
+// relistAssistiveTouch lists them again later), and it asks for the
+// application element when it is not had yet. That request goes before the
+// read's others: a daemon's element may not come (docs/notes/ios.md), and
+// then the session answers nothing more. It returns a line for the read's
+// trace when it asked, leaves the process alone or has no list yet, and
+// whether the session must be dialed again for the read.
 func (d *Device) prepareAssistiveTouch(ctx context.Context, rax atAsker) (note string, redial bool) {
 	w := &d.at
 	w.mu.Lock()
 	first := w.listedAt.IsZero() && !w.listing
-	again := !w.listing && !w.listedAt.IsZero() && time.Since(w.listedAt) >= atRelist
-	w.listing = w.listing || first || again
+	w.listing = w.listing || first
 	w.mu.Unlock()
-	switch {
-	case first:
-		c, cancel := context.WithTimeout(ctx, atFirstList)
-		d.listAssistiveTouch(c)
-		cancel()
-	case again:
-		go func() {
-			c, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			d.listAssistiveTouch(c)
-		}()
+	if first {
+		if note := d.firstAssistiveTouchList(ctx); note != "" {
+			return note, false
+		}
 	}
 	w.mu.Lock()
 	pid, had, fails, resting := w.pid, w.app != nil, w.fails[w.pid], w.resting()
@@ -204,8 +201,82 @@ func (w *assistiveTouchWatch) resting() bool {
 	return w.fails[w.pid] >= atGiveUp && time.Since(w.failedAt) < atRecheck
 }
 
-// listAssistiveTouch finds assistivetouchd among the processes.
-func (d *Device) listAssistiveTouch(ctx context.Context) {
+// firstAssistiveTouchList lists the processes for the first time and waits
+// up to atFirstList for the list, which the read's lookups count with its
+// other lists (appLookups). The list runs apart from the read: cut short,
+// it would close the kept connection to the app service (procConn: invoke
+// closes a connection whose exchange was cut), so that the read's own list
+// after its walk would dial again; and the read's deadline would not end a
+// dial that hangs (dialTimeout). A list that comes later serves the next
+// read. It returns a line for the trace when the list did not come in
+// time.
+func (d *Device) firstAssistiveTouchList(ctx context.Context) string {
+	start := time.Now()
+	done := d.listAssistiveTouchApart()
+	t := time.NewTimer(atFirstList)
+	defer t.Stop()
+	var err error
+	select {
+	case err = <-done:
+		lookupsOf(ctx).listed(time.Since(start), err)
+		return ""
+	case <-t.C:
+		err = context.DeadlineExceeded
+	case <-ctx.Done():
+		err = ctx.Err()
+	}
+	took := time.Since(start)
+	lookupsOf(ctx).listed(took, err)
+	return fmt.Sprintf("AssistiveTouch: no process list in %v: the next read has it once it comes", took.Round(time.Millisecond))
+}
+
+// relistAssistiveTouch lists the processes again in the background, for
+// assistivetouchd starting or ending, once atRelist has passed since the
+// last list. A read calls it once it is done with the process list
+// (observeRAX): the list goes on one kept connection to the app service
+// (procConn), and a list asked for while another is read there takes a
+// connection of its own, a handshake through the tunnel that would slow
+// the read. For the same reason it leaves the list to a later read while
+// another list is read on the kept connection.
+func (d *Device) relistAssistiveTouch() {
+	if d.processListBusy() {
+		return
+	}
+	w := &d.at
+	w.mu.Lock()
+	due := !w.listing && !w.listedAt.IsZero() && time.Since(w.listedAt) >= atRelist
+	w.listing = w.listing || due
+	w.mu.Unlock()
+	if due {
+		d.listAssistiveTouchApart()
+	}
+}
+
+// processListBusy reports whether a process list is read on the kept
+// connection to the app service (procConn) now.
+func (d *Device) processListBusy() bool {
+	p := &d.procs
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.busy
+}
+
+// listAssistiveTouchApart lists the processes for assistivetouchd in the
+// background, on a deadline of its own, and returns a channel that gets the
+// list's error when it ends.
+func (d *Device) listAssistiveTouchApart() <-chan error {
+	done := make(chan error, 1)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), atListTimeout)
+		defer cancel()
+		done <- d.listAssistiveTouch(ctx)
+	}()
+	return done
+}
+
+// listAssistiveTouch finds assistivetouchd among the processes, and
+// returns the list's error.
+func (d *Device) listAssistiveTouch(ctx context.Context) error {
 	w := &d.at
 	list := w.list
 	if list == nil {
@@ -217,7 +288,7 @@ func (d *Device) listAssistiveTouch(ctx context.Context) {
 	w.listing = false
 	w.listedAt = time.Now()
 	if err != nil {
-		return
+		return err
 	}
 	pid := 0
 	for p, exe := range procs {
@@ -228,6 +299,7 @@ func (d *Device) listAssistiveTouch(ctx context.Context) {
 	if pid != w.pid {
 		w.pid, w.app, w.last, w.menu = pid, nil, nil, false
 	}
+	return nil
 }
 
 // kickAssistiveTouch starts a look at assistivetouchd's elements, unless

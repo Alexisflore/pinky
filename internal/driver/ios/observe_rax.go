@@ -417,7 +417,9 @@ func (d *Device) observeRAX(ctx context.Context, opt driver.ObserveOptions, st *
 	}
 	// What AssistiveTouch shows lies over everything, the home screen and
 	// the lock screen too (assistivetouch.go). The text OCR read under it
-	// is not the app's.
+	// is not the app's. Its process is listed again, when that is due, now
+	// that the read is done with the process list.
+	d.relistAssistiveTouch()
 	assist, atEvents, atNote := d.assistiveTouchShown(d.assistiveTouchLook(atDone, atWait), si, scale)
 	if atNote != "" {
 		st.Trace = append(st.Trace, atNote)

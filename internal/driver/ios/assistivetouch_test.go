@@ -467,21 +467,56 @@ func TestPrepareAssistiveTouch(t *testing.T) {
 	if l := d.assistiveTouchLook(done, time.Second); l == nil || len(l.els) != len(f.walk) || !l.complete {
 		t.Fatalf("look %+v", l)
 	}
-	// After atRelist the processes are listed again, in the background.
+	// After atRelist the processes are listed again, in the background, once
+	// the read is done with the process list: not as the read begins, and
+	// not while another list is read on the kept connection (procConn),
+	// where a list asked for meanwhile would dial a connection of its own.
 	d.at.mu.Lock()
 	d.at.listedAt = time.Now().Add(-atRelist)
 	d.at.mu.Unlock()
 	d.prepareAssistiveTouch(ctx, f)
-	listing := func() bool {
-		d.at.mu.Lock()
-		defer d.at.mu.Unlock()
-		return d.at.listing
+	if atListing(d) || procs.count() != 1 {
+		t.Fatalf("lists %d as a read began past atRelist, one under way %v; want none", procs.count(), atListing(d))
 	}
-	for until := time.Now().Add(2 * time.Second); listing() && time.Now().Before(until); {
-		time.Sleep(5 * time.Millisecond)
+	busy := func(b bool) {
+		d.procs.mu.Lock()
+		d.procs.busy = b
+		d.procs.mu.Unlock()
 	}
-	if listing() || procs.count() != 2 {
-		t.Fatalf("lists %d after atRelist, one under way %v; want 2 done", procs.count(), listing())
+	busy(true)
+	d.relistAssistiveTouch()
+	if atListing(d) || procs.count() != 1 {
+		t.Fatalf("lists %d while another list was read, one under way %v; want none", procs.count(), atListing(d))
+	}
+	busy(false)
+	d.relistAssistiveTouch()
+	atListed(t, d)
+	if procs.count() != 2 {
+		t.Fatalf("lists %d after atRelist; want 2", procs.count())
+	}
+	d.relistAssistiveTouch()
+	if atListing(d) || procs.count() != 2 {
+		t.Fatalf("lists %d right after a list, one under way %v; want 2 done", procs.count(), atListing(d))
+	}
+	// While a list is under way, another read asks for none.
+	d.at.mu.Lock()
+	d.at.listedAt = time.Now().Add(-atRelist)
+	d.at.mu.Unlock()
+	started, hold := make(chan struct{}, 2), make(chan struct{})
+	d.at.list = func(c context.Context) (map[uint64]string, error) {
+		started <- struct{}{}
+		<-hold
+		return procs.list(c)
+	}
+	d.relistAssistiveTouch()
+	receive(t, started, "the list")
+	d.relistAssistiveTouch()
+	waits(t, started, "a list asked for while another was under way")
+	close(hold)
+	atListed(t, d)
+	d.at.list = procs.list
+	if procs.count() != 3 {
+		t.Fatalf("lists %d after a list under way; want 3", procs.count())
 	}
 
 	// A list that fails changes nothing. Once assistivetouchd is gone, its
@@ -498,6 +533,93 @@ func TestPrepareAssistiveTouch(t *testing.T) {
 	}
 	if note, redial := d.prepareAssistiveTouch(ctx, f); note != "" || redial {
 		t.Fatalf("without assistivetouchd: note %q, redial %v", note, redial)
+	}
+}
+
+// atListing reports whether a list of the processes is under way.
+func atListing(d *Device) bool {
+	d.at.mu.Lock()
+	defer d.at.mu.Unlock()
+	return d.at.listing
+}
+
+// atListed waits for the list under way to end.
+func atListed(t *testing.T, d *Device) {
+	t.Helper()
+	for until := time.Now().Add(2 * time.Second); atListing(d); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(until) {
+			t.Fatal("the list is still under way")
+		}
+	}
+}
+
+// The first read waits for the process list up to atFirstList, and its
+// lookups count the wait with the read's other lists. A list that takes
+// longer is not cut, since that would close the kept connection to the app
+// service: it runs apart from the read, and serves the next read once it
+// comes.
+func TestFirstAssistiveTouchList(t *testing.T) {
+	defer func(w time.Duration) { atFirstList = w }(atFirstList)
+	atFirstList = 50 * time.Millisecond
+	f := &fakeAT{app: &axpObject{PID: 88, ID: 1, IsApp: true}}
+
+	d := &Device{}
+	d.at.list = (&atProcesses{pid: 88}).list
+	ctx, lookups := withLookups(context.Background())
+	if note, _ := d.prepareAssistiveTouch(ctx, f); !strings.Contains(note, "process 88") {
+		t.Fatalf("a list in time: note %q", note)
+	}
+	if s := lookups.String(); !strings.Contains(s, "process list") || strings.Contains(s, "failed") {
+		t.Fatalf("a list in time: lookups %q", s)
+	}
+
+	// A list that takes longer than atFirstList. Once it may go on, it says
+	// whether its context ended with the read, or carries the read's
+	// lookups, which would count it twice.
+	release := make(chan struct{})
+	listed := make(chan error, 1)
+	d = &Device{}
+	d.at.list = func(c context.Context) (map[uint64]string, error) {
+		select {
+		case <-release:
+		case <-c.Done():
+		}
+		switch {
+		case c.Err() != nil:
+			listed <- c.Err()
+		case lookupsOf(c) != nil:
+			listed <- errors.New("counted with the read's lists")
+		default:
+			listed <- nil
+		}
+		return (&atProcesses{pid: 88}).list(c)
+	}
+	rctx, cancel := context.WithCancel(context.Background())
+	ctx, lookups = withLookups(rctx)
+	start := time.Now()
+	note, redial := d.prepareAssistiveTouch(ctx, f)
+	if took := time.Since(start); took > time.Second || redial || !strings.Contains(note, "no process list") {
+		t.Fatalf("a list late: took %v, note %q, redial %v", took, note, redial)
+	}
+	if s := lookups.String(); !strings.Contains(s, "process list") || !strings.Contains(s, "failed") {
+		t.Fatalf("a list late: lookups %q", s)
+	}
+	cancel() // the read ends
+	// A read while the list is under way waits for nothing and asks for
+	// nothing.
+	if note, redial := d.prepareAssistiveTouch(context.Background(), f); note != "" || redial {
+		t.Fatalf("while the list is under way: note %q, redial %v", note, redial)
+	}
+	close(release)
+	if err := receive(t, listed, "the list"); err != nil {
+		t.Fatalf("the list ran on the read's context: %v", err)
+	}
+	atListed(t, d)
+	if note, _ := d.prepareAssistiveTouch(context.Background(), f); !strings.Contains(note, "process 88") {
+		t.Fatalf("the read after the list came: note %q", note)
+	}
+	if asks, _ := f.counts(); asks != 2 {
+		t.Fatalf("asks %d; want one for each device's process", asks)
 	}
 }
 
