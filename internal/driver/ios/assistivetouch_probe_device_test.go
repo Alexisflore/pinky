@@ -325,7 +325,7 @@ func readAT(ctx context.Context, d *Device) (atRead, error) {
 		}
 	}
 	for _, ev := range s.Events {
-		if ev.Text == atMenuText {
+		if strings.HasPrefix(ev.Text, "AssistiveTouch's menu is open over ") {
 			r.menuEvents++
 		}
 	}

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DIYgod/pinky/internal/policy"
 	"github.com/DIYgod/pinky/internal/screen"
 )
 
@@ -229,8 +230,29 @@ func TestAssistiveTouchMenu(t *testing.T) {
 
 	a, evs, note := d.assistiveTouchShown(menu, si, 3)
 	panel := screen.Rect{X: 141, Y: 1440, W: 888, H: 888}
-	if a.kind != atMenu || a.r != panel || !a.covers() || len(evs) != 1 || evs[0].Kind != screen.EventDialog || evs[0].Text != atMenuText || !strings.Contains(note, "menu") {
+	if a.kind != atMenu || a.r != panel || !a.covers() || len(evs) != 1 || evs[0].Kind != screen.EventDialog || evs[0].Text != atMenuText(panel) || !strings.Contains(note, "menu") {
 		t.Fatalf("the menu: %+v, events %+v, note %q", a, evs, note)
+	}
+	if !strings.Contains(evs[0].Text, "over 141,1440 to 1029,2328.") {
+		t.Errorf("the menu's event %q does not say where the panel lies", evs[0].Text)
+	}
+	// The event is no question about committing: an OK tapped while it
+	// shows asks nothing, as it would under a dialog that asks to send.
+	pol := policy.Default()
+	for _, c := range []struct {
+		event string
+		asks  bool
+	}{
+		{evs[0].Text, false},
+		{"Send this message?", true},
+	} {
+		ok := screen.Element{Ref: 2, Role: screen.RoleButton, Label: "OK", Bounds: screen.Rect{X: 600, Y: 2400, W: 300, H: 100}, Source: screen.SourceTree}
+		s := &screen.Screen{Width: w, Height: h, App: screen.App{Name: "Calculator", ID: "com.apple.calculator"},
+			Elements: []screen.Element{ok}, Events: []screen.Event{{Kind: screen.EventDialog, Text: c.event}}}
+		v := pol.Evaluate(policy.Input{Op: policy.OpTap, Device: "iphone", App: s.App, Screen: s, Target: &ok})
+		if v.Has(policy.Commit) != c.asks {
+			t.Errorf("OK under the event %q: %+v", c.event, v)
+		}
 	}
 	if e, ok := a.element(); !ok || e.Label != "AssistiveTouch menu" || e.Role != screen.RoleOther || !e.Bounds.Empty() {
 		t.Errorf("the menu's element %+v, %v; want one without a place", e, ok)

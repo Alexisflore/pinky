@@ -35,7 +35,9 @@ import (
 const assistiveTouchExe = "/AssistiveTouch.app/assistivetouchd"
 
 // assistiveTouchPath is the Path of the elements that stand for
-// AssistiveTouch.
+// AssistiveTouch. The gateway knows them by it (assistiveTouchPath in
+// internal/gateway/reach.go, which must say the same): it names their
+// covers and keeps taps out of the menu.
 const assistiveTouchPath = "com.apple.assistivetouchd"
 
 // Limits for reading assistivetouchd's elements. On the iOS 27 Simulator
@@ -441,9 +443,16 @@ func (a atShown) outside(lines []ocrLine, w, h int) []ocrLine {
 	return out
 }
 
-// atMenuText is the menu's event. It names no step that commits anything
+// atMenuText is the menu's event, r being its panel. It says where the
+// panel lies, which no element shows, for the agent to close the menu as
+// the gateway's refusals say (internal/gateway/reach.go, atMenuClose): on
+// the iOS Simulator a tap outside the menu closed it and reached what lay
+// there too. It names no step that commits anything
 // (policy.mentionsCommit), so the policy does not take it for a question.
-const atMenuText = "AssistiveTouch's menu is open. Pinky does not list its items and keeps taps by ref off it; a tap outside it closes it."
+func atMenuText(r screen.Rect) string {
+	return fmt.Sprintf("AssistiveTouch's menu is open over %d,%d to %d,%d. Pinky neither lists nor taps its items; to close it, tap a blank part of the screen outside it, as the tap may also reach what lies there.",
+		r.X, r.Y, r.X+r.W, r.Y+r.H)
+}
 
 // assistiveTouchShown reads what AssistiveTouch shows from the read's look,
 // on the screen si describes the right way up, front being the scale of
@@ -468,7 +477,7 @@ func (d *Device) assistiveTouchShown(look *atLook, si screenInfo, front float64)
 	switch {
 	case kind == atMenu && !w.menu:
 		w.menu = true
-		evs = append(evs, screen.Event{Kind: screen.EventDialog, Text: atMenuText})
+		evs = append(evs, screen.Event{Kind: screen.EventDialog, Text: atMenuText(a.r)})
 	case kind == atButton || kind == atNone:
 		w.menu = false
 	}
