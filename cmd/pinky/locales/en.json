@@ -12064,9 +12064,9 @@
   "@updateCompanionNeedsYou": {
     "description": "The Pinky on the phone card: the phone asks the person before installs, so Pinky cannot update it by itself."
   },
-  "updateCompanionReplacedToast": "Reinstalled Pinky on {phone} with Pinky's private signing key",
+  "updateCompanionReplacedToast": "Reinstalled Pinky on {phone}. This deleted the app's data, such as its saved API keys, scheduled tasks and Activity.",
   "@updateCompanionReplacedToast": {
-    "description": "A toast after Pinky replaced Pinky on the phone on a phone by itself: the installed one was signed with another key (the public one of builds until 2026-11-08), so Pinky removed it and installed its own, signed with Pinky's private key.",
+    "description": "A toast after Pinky replaced Pinky on the phone on a phone, by itself or when the person chose Update: the installed one was signed with another key (such as the public one of builds until 2026-11-08) and Android cannot update it, so Pinky uninstalled it and installed its own. Uninstalling deleted all of the app's data on the phone, which nothing brings back: the API keys saved for its AI models, its scheduled tasks, its Activity (the tasks it ran), its Memory and its settings. Name these as the app on the phone does.",
     "placeholders": {
       "phone": {
         "type": "String",
@@ -12294,9 +12294,9 @@
       }
     }
   },
-  "updateNewsCompanionReplaced": "Reinstalled on {phone} as {version}, signed with Pinky's private key. The earlier build was signed with a public key, with which anyone could sign an update of it.",
+  "updateNewsCompanionReplaced": "The build on {phone} was signed with another key and could not be updated. Pinky deleted it and the app's data (saved API keys, scheduled tasks, Activity, Memory and settings), then installed {version}",
   "@updateNewsCompanionReplaced": {
-    "description": "What's new, under the Pinky on the phone heading: Pinky replaced Pinky on the phone on a phone with a build signed with its private key, because the installed one was signed with a public key.",
+    "description": "What's new, under the Pinky on the phone heading: Pinky replaced Pinky on the phone on a phone, because the installed build was signed with another key (such as the public one of builds until 2026-11-08) and Android cannot update it. Uninstalling it deleted all of the app's data on the phone, which nothing brings back: the API keys saved for its AI models, its scheduled tasks, its Activity (the tasks it ran), its Memory and its settings. Name these as the app on the phone does. updateNewsAt follows when the time is known, so end with installing version, without a period.",
     "placeholders": {
       "phone": {
         "type": "String",

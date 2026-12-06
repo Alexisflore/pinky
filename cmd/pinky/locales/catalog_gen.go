@@ -32801,24 +32801,32 @@ func (msgs Messages) UpdateCompanionNeedsYou() string {
 	return Catalog.Format(msgs.locale, "updateCompanionNeedsYou", nil)
 }
 
-// UpdateCompanionReplacedToast says "Reinstalled Pinky on {phone} with Pinky's private signing key"
+// UpdateCompanionReplacedToast says "Reinstalled Pinky on {phone}. This deleted the app's data, such as its saved API keys, scheduled tasks and Activity."
 // in the language the app shows.
 //
-// A toast after Pinky replaced Pinky on the phone on a phone by itself: the
-// installed one was signed with another key (the public one of builds until
-// 2026-11-08), so Pinky removed it and installed its own, signed with
-// Pinky's private key.
+// A toast after Pinky replaced Pinky on the phone on a phone, by itself or
+// when the person chose Update: the installed one was signed with another
+// key (such as the public one of builds until 2026-11-08) and Android
+// cannot update it, so Pinky uninstalled it and installed its own.
+// Uninstalling deleted all of the app's data on the phone, which nothing
+// brings back: the API keys saved for its AI models, its scheduled tasks,
+// its Activity (the tasks it ran), its Memory and its settings. Name these
+// as the app on the phone does.
 func UpdateCompanionReplacedToast(phone string) string {
 	return In(i18n.Locale()).UpdateCompanionReplacedToast(phone)
 }
 
-// UpdateCompanionReplacedToast says "Reinstalled Pinky on {phone} with Pinky's private signing key"
+// UpdateCompanionReplacedToast says "Reinstalled Pinky on {phone}. This deleted the app's data, such as its saved API keys, scheduled tasks and Activity."
 // in the language of msgs.
 //
-// A toast after Pinky replaced Pinky on the phone on a phone by itself: the
-// installed one was signed with another key (the public one of builds until
-// 2026-11-08), so Pinky removed it and installed its own, signed with
-// Pinky's private key.
+// A toast after Pinky replaced Pinky on the phone on a phone, by itself or
+// when the person chose Update: the installed one was signed with another
+// key (such as the public one of builds until 2026-11-08) and Android
+// cannot update it, so Pinky uninstalled it and installed its own.
+// Uninstalling deleted all of the app's data on the phone, which nothing
+// brings back: the API keys saved for its AI models, its scheduled tasks,
+// its Activity (the tasks it ran), its Memory and its settings. Name these
+// as the app on the phone does.
 func (msgs Messages) UpdateCompanionReplacedToast(phone string) string {
 	return Catalog.Format(msgs.locale, "updateCompanionReplacedToast", map[string]any{"phone": phone})
 }
@@ -33353,22 +33361,32 @@ func (msgs Messages) UpdateNewsCompanionLine(phone string, version string) strin
 	return Catalog.Format(msgs.locale, "updateNewsCompanionLine", map[string]any{"phone": phone, "version": version})
 }
 
-// UpdateNewsCompanionReplaced says "Reinstalled on {phone} as {version}, signed with Pinky's private key. The earlier build was signed with a public key,…"
+// UpdateNewsCompanionReplaced says "The build on {phone} was signed with another key and could not be updated. Pinky deleted it and the app's data (saved…"
 // in the language the app shows.
 //
 // What's new, under the Pinky on the phone heading: Pinky replaced Pinky on
-// the phone on a phone with a build signed with its private key, because
-// the installed one was signed with a public key.
+// the phone on a phone, because the installed build was signed with another
+// key (such as the public one of builds until 2026-11-08) and Android
+// cannot update it. Uninstalling it deleted all of the app's data on the
+// phone, which nothing brings back: the API keys saved for its AI models,
+// its scheduled tasks, its Activity (the tasks it ran), its Memory and its
+// settings. Name these as the app on the phone does. updateNewsAt follows
+// when the time is known, so end with installing version, without a period.
 func UpdateNewsCompanionReplaced(phone string, version string) string {
 	return In(i18n.Locale()).UpdateNewsCompanionReplaced(phone, version)
 }
 
-// UpdateNewsCompanionReplaced says "Reinstalled on {phone} as {version}, signed with Pinky's private key. The earlier build was signed with a public key,…"
+// UpdateNewsCompanionReplaced says "The build on {phone} was signed with another key and could not be updated. Pinky deleted it and the app's data (saved…"
 // in the language of msgs.
 //
 // What's new, under the Pinky on the phone heading: Pinky replaced Pinky on
-// the phone on a phone with a build signed with its private key, because
-// the installed one was signed with a public key.
+// the phone on a phone, because the installed build was signed with another
+// key (such as the public one of builds until 2026-11-08) and Android
+// cannot update it. Uninstalling it deleted all of the app's data on the
+// phone, which nothing brings back: the API keys saved for its AI models,
+// its scheduled tasks, its Activity (the tasks it ran), its Memory and its
+// settings. Name these as the app on the phone does. updateNewsAt follows
+// when the time is known, so end with installing version, without a period.
 func (msgs Messages) UpdateNewsCompanionReplaced(phone string, version string) string {
 	return Catalog.Format(msgs.locale, "updateNewsCompanionReplaced", map[string]any{"phone": phone, "version": version})
 }

@@ -722,7 +722,7 @@ func TestCompanionSignedWithThePublicKeyIsReplaced(t *testing.T) {
 	ut.waitFor(t, "the replacement", func() bool { return len(ut.api.CompanionUpdates()) == 1 && !ut.companionUpdating("pixel-9") })
 	tt := mg.NewTester(ut.view, 1280, 820)
 	tt.Frame()
-	if !hasText(tt, "Reinstalled Pinky on Pixel 9 with Pinky's private signing key") {
+	if !hasText(tt, "Reinstalled Pinky on Pixel 9. This deleted the app's data, such as its saved API keys, scheduled tasks and Activity.") {
 		t.Errorf("no notice of the replacement: %q", tt.Texts())
 	}
 	if st := ut.u.State(); len(st.Changes) != 1 || st.Changes[0].Kind != "companion-replaced" {
@@ -732,7 +732,7 @@ func TestCompanionSignedWithThePublicKeyIsReplaced(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !hasText(tt, "Reinstalled on Pixel 9 as 0.1.0 (130), signed with Pinky's private key.") {
+	if !hasText(tt, "The build on Pixel 9 was signed with another key and could not be updated. Pinky deleted it and the app's data (saved API keys, scheduled tasks, Activity, Memory and settings), then installed 0.1.0 (130)") {
 		t.Errorf("the dialog: %q", tt.Texts())
 	}
 	if ut.comp.state["pixel-9"] != driver.CompanionReady {
@@ -779,7 +779,7 @@ func TestCompanionCardSaysWhyForThePublicKey(t *testing.T) {
 	}
 	ut.waitFor(t, "the person's update", func() bool { tt.Frame(); return ut.comp.state["pixel-9"] == driver.CompanionReady })
 	tt.Frame()
-	if !hasText(tt, "Reinstalled Pinky on Pixel 9 with Pinky's private signing key") {
+	if !hasText(tt, "Reinstalled Pinky on Pixel 9. This deleted the app's data, such as its saved API keys, scheduled tasks and Activity.") {
 		t.Errorf("no notice of the replacement: %q", tt.Texts())
 	}
 	if got := ut.api.Installs(); len(got) != 1 || got[0] != "pixel-9" {
