@@ -46,12 +46,13 @@ type quietPhone struct {
 	claimSubs  []net.Conn               // connections subscribed to claim events
 	wmu        map[net.Conn]*sync.Mutex // serializes writes to a connection
 	downUntil  time.Time                // the app's process is starting again (restart)
+	refused    int                      // connections closed at once, with the app not running
 	// reply answers a request instead of the defaults when it returns a
 	// result or an error.
 	reply func(req map[string]any) (any, *companion.Error)
 }
 
-func init() { companionRest = 100 * time.Millisecond }
+func init() { companionRest, companionBack = 100*time.Millisecond, 1500*time.Millisecond }
 
 func newQuietPhone(t *testing.T) *quietPhone {
 	t.Helper()
@@ -115,6 +116,8 @@ func (p *quietPhone) serve() {
 		if on {
 			p.conns[c] = true
 			p.wmu[c] = &sync.Mutex{}
+		} else {
+			p.refused++
 		}
 		p.mu.Unlock()
 		if !on {
@@ -396,6 +399,78 @@ func TestCompanionLeftOnGoesOff(t *testing.T) {
 	time.Sleep(300 * time.Millisecond)
 	if !p2.listed() {
 		t.Error("turned off a service another client uses")
+	}
+}
+
+// The app stops answering while the driver has its service on for a task,
+// on a phone where Pinky on the phone keeps it on: its process starts
+// again (as after an update in place), is gone, or hangs. As the driver
+// lets go of the service, it gives the app companionBack to answer again:
+// one that does stays on, and on-phone mode with it; one that does not
+// goes off, as before. Until 2026-12-06 one ping decided, and a process
+// starting again lost on-phone mode (GitHub issue #279).
+func TestCompanionWaitsForTheAppToAnswerAgain(t *testing.T) {
+	hang := func(t *testing.T, p *quietPhone) {
+		stuck := make(chan struct{})
+		t.Cleanup(func() { close(stuck) })
+		p.mu.Lock()
+		p.reply = func(req map[string]any) (any, *companion.Error) {
+			if req["cmd"] == "ping" {
+				<-stuck
+			}
+			return nil, nil
+		}
+		p.mu.Unlock()
+	}
+	gone := func(_ *testing.T, p *quietPhone) { p.restart(time.Hour) }
+	const wait = "android: phone: the companion does not answer although its service is on; waiting up to 1.5s for it"
+	for _, c := range []struct {
+		name  string
+		stop  func(t *testing.T, p *quietPhone) // the app stops answering
+		again bool                              // it answers again once the driver asked it
+		log   string                            // what the driver says once it decided
+	}{
+		{"starting again", gone, true, "android: phone: Pinky on the phone keeps the companion on (on-phone mode); leaving its service on"},
+		{"gone", gone, false, "android: phone: the companion did not answer within 1.5s"},
+		{"hung", hang, false, "android: phone: the companion did not answer within 1.5s"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			p := newQuietPhone(t)
+			p.setting, p.unset, p.onPhone = companion.Release.Component(), false, true
+			d, logs := quietDevice(t, p, "")
+			d.AgentWorking(true)
+			waitFor(t, "the service is the driver's", func() bool { return d.companionInUse() })
+			c.stop(t, p)
+			d.AgentWorking(false)
+			if c.again {
+				waitFor(t, "the driver asked the app while it was not running", func() bool {
+					return get(p, func() int { return p.refused }) > 0
+				})
+				p.mu.Lock()
+				p.downUntil = time.Time{}
+				p.mu.Unlock()
+			}
+			// companionInUse waits while the driver decides.
+			deadline := time.Now().Add(companionBack + 10*time.Second)
+			for d.companionInUse() {
+				if time.Now().After(deadline) {
+					t.Fatal("the driver did not let go of the service")
+				}
+				time.Sleep(20 * time.Millisecond)
+			}
+			p.mu.Lock()
+			listed, onPhone, writes := p.listedLocked(), p.onPhone, p.writes
+			p.mu.Unlock()
+			if listed != c.again {
+				t.Errorf("listed %v after the driver let go of it, %d writes to the setting; want %v", listed, writes, c.again)
+			}
+			if c.again && (!onPhone || writes != 0) {
+				t.Errorf("on-phone mode %v, %d writes to the setting of a service that stays on", onPhone, writes)
+			}
+			if got := logs(); !slices.Contains(got, wait) || !slices.Contains(got, c.log) {
+				t.Errorf("logs = %q, want %q and %q", got, wait, c.log)
+			}
+		})
 	}
 }
 

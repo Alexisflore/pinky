@@ -41,7 +41,10 @@ import (
 // that the phone's own tasks wait and its pill says a computer is using
 // it; the agent's calls fail with driver.BusyError while Pinky on the phone
 // holds it, and with driver.ErrStoppedOnPhone once the person pressed Stop
-// there. A service that on-phone mode keeps on stays on. Apps from before
+// there. A service that on-phone mode keeps on stays on: before the driver
+// turns off a service that does not answer and is still listed, it gives
+// the app a few seconds to answer again (companionKept), since its process
+// may be starting again, as after an update in place. Apps from before
 // claims (2026-11-12) work as before.
 //
 // Without the app, or when it is too old or does not answer, the driver
@@ -70,6 +73,13 @@ const (
 // after a task (its recording's last frame) still find it on. A variable
 // for tests.
 var companionRest = 5 * time.Second
+
+// companionBack is how long the driver waits for the companion app to
+// answer again before it decides whether a service that does not answer,
+// and is still listed, stays on (companionKept): the app's process may be
+// starting again, as after an update in place, or be busy for a moment. A
+// variable for tests.
+var companionBack = 10 * time.Second
 
 // companionLink is a device's connection to its companion app.
 type companionLink struct {
@@ -480,7 +490,9 @@ func (d *Device) releaseLocked() {
 // a phone where only they can (manual).
 func (d *Device) quietLocked() {
 	k := &d.comp
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	// The wait for an app that does not answer at first (companionKept)
+	// comes on top.
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second+companionBack)
 	defer cancel()
 	if time.Now().Before(k.retryAt) {
 		return
@@ -492,7 +504,7 @@ func (d *Device) quietLocked() {
 	if err != nil || !listed {
 		return
 	}
-	if why := companionKept(ctx, k.client); why != "" {
+	if why := d.companionKept(ctx, k.client); why != "" {
 		d.cfg.logf("android: %s: %s; leaving its service on", d.info.ID, why)
 		return
 	}
@@ -725,10 +737,12 @@ func (d *Device) disableLocked() {
 	if k.client == nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	// The wait for an app that does not answer at first (companionKept)
+	// comes on top, so that turning it off still fits after the wait.
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second+companionBack)
 	defer cancel()
 	var err error
-	switch why := companionKept(ctx, k.client); {
+	switch why := d.companionKept(ctx, k.client); {
 	case why != "":
 		d.cfg.logf("android: %s: %s; leaving its service on", d.info.ID, why)
 	case k.client.EnabledForTask():
@@ -747,10 +761,23 @@ func (d *Device) disableLocked() {
 // companionKept says why the service stays on although the driver is done
 // with it, or "": on-phone mode is on (Pinky on the phone keeps it on, and
 // turning it off would turn that mode off too), or another client uses it.
-func companionKept(ctx context.Context, c *companion.Client) string {
+// An app that does not answer while its service is still listed gets
+// companionBack to answer again first (answersAgain): its process may be
+// starting again, as after an update in place, or be busy for a moment.
+// Until 2026-12-06 one ping decided, and a service whose app was starting
+// again went off, and on-phone mode with it. One that still does not
+// answer goes off, as before: nothing says that it should stay on, the
+// phone's apps see it while it is listed, and the app's own idle backstop,
+// which runs on its main thread, cannot turn off a hung app.
+func (d *Device) companionKept(ctx context.Context, c *companion.Client) string {
 	pctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	info, err := c.Ping(pctx)
 	cancel()
+	if err != nil && d.answersAgain(ctx, c) {
+		pctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		info, err = c.Ping(pctx)
+		cancel()
+	}
 	switch {
 	case err != nil:
 		return ""
@@ -760,6 +787,25 @@ func companionKept(ctx context.Context, c *companion.Client) string {
 		return "another client is using the companion"
 	}
 	return ""
+}
+
+// answersAgain waits up to companionBack for an app that did not answer to
+// answer again, while its service is listed. It does not wait when the
+// service is not listed (the person turned it off) or the setting cannot
+// be read (the phone is gone).
+func (d *Device) answersAgain(ctx context.Context, c *companion.Client) bool {
+	lctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	listed, err := c.Enabled(lctx)
+	cancel()
+	if err != nil || !listed {
+		return false
+	}
+	d.cfg.logf("android: %s: the companion does not answer although its service is on; waiting up to %v for it", d.info.ID, companionBack)
+	if answers(ctx, c, companionBack) {
+		return true
+	}
+	d.cfg.logf("android: %s: the companion did not answer within %v", d.info.ID, companionBack)
+	return false
 }
 
 // companionPeers asks the app whether clients other than this one's

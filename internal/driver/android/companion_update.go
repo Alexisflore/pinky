@@ -98,7 +98,7 @@ func (d *Device) UpdateCompanion(ctx context.Context) (driver.CompanionUpdate, e
 			}
 			res.ServiceOn = true
 			d.cfg.logf("android: %s: leaving on the updated companion's service, which the person turned on on a phone where only they can", d.info.ID)
-		} else if why := keptAfterUpdate(ctx, c); why != "" {
+		} else if why := d.keptAfterUpdate(ctx, c); why != "" {
 			res.ServiceOn = true
 			d.cfg.logf("android: %s: %s; leaving the updated companion's service on", d.info.ID, why)
 		} else if err := c.ForceDisable(ctx); err != nil {
@@ -112,11 +112,11 @@ func (d *Device) UpdateCompanion(ctx context.Context) (driver.CompanionUpdate, e
 
 // keptAfterUpdate waits up to 10 s for the updated app's service to answer
 // and says why it stays on (companionKept), or "" when it goes off.
-func keptAfterUpdate(ctx context.Context, c *companion.Client) string {
+func (d *Device) keptAfterUpdate(ctx context.Context, c *companion.Client) string {
 	if !answers(ctx, c, 10*time.Second) {
 		return ""
 	}
-	return companionKept(ctx, c)
+	return d.companionKept(ctx, c)
 }
 
 // answers waits up to max for the companion app's service to answer.
