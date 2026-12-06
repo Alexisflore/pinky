@@ -1,9 +1,12 @@
 package ios
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"log/slog"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -86,9 +89,25 @@ var raxWalkAttrs = []int{
 	axpAttrIsVisible, axpAttrIsRemoteElement, axpAttrRemoteElementPID, axpAttrRole,
 }
 
-var errRAXTimeout = errors.New("remote accessibility: no answer")
+var (
+	errRAXTimeout = errors.New("remote accessibility: no answer")
+	errRAXClosed  = errors.New("remote accessibility: session closed")
+)
 
 const (
+	// raxByeWait bounds how long Close waits, after telling the phone the
+	// client no longer needs accessibility, for the phone to close the
+	// connection: that is how it lets the session go. An idle phone answers
+	// in 5–60 ms over USB, a little more over Wi-Fi; one building a push
+	// lets requests wait up to 4.6 s (docs/notes/ios.md), longer than a rest
+	// or a quit should wait per phone (the gateway closes them one after
+	// another). In #283's reporter's test, a NO followed at once by closing
+	// the connection, over a tunnel that stayed up, ended the session: what
+	// counts most is that the tunnel carries the NO there (Tunnel.Close's
+	// flush). The wait confirms it; one that runs out is logged and
+	// remembered (axorphan.go).
+	raxByeWait = time.Second
+
 	// raxAnswerWait is how long a new connection waits for the phone's
 	// first answer (deviceAPIVersion).
 	raxAnswerWait = 5 * time.Second
@@ -104,13 +123,29 @@ const (
 type raxSession struct {
 	conn *dtx.Connection
 	ch   *dtx.Channel
-	done chan struct{}
+	done chan struct{} // closed as Close begins
 	once sync.Once
+
+	udid string
+	tun  *Tunnel // the tunnel the connection goes through; nil if not Pinky's
+	log  *slog.Logger
+	// byeWait is how long the goodbye waits (raxByeWait when zero).
+	byeWait time.Duration
+	// yes is set once the phone was told the client needs accessibility:
+	// from then on it holds a session for it until the goodbye.
+	yes atomic.Bool
 
 	reqMu  sync.Mutex
 	mu     sync.Mutex
 	waiter chan *axpResponse
 	broken bool // a request timed out; a late answer would be misread
+	// daemon is the pid of the axauditd serving the session, 0 unless
+	// known; daemonRead is set once readDaemon is done, either way.
+	daemon     int
+	daemonRead bool
+	// left says why the session may be left on the phone, "" while it
+	// is not (orphaned).
+	left string
 
 	tree   *raxTree      // the last tree the phone pushed, under mu
 	treeCh chan struct{} // closed when a new tree arrives, under mu
@@ -194,8 +229,13 @@ func (t *raxTree) unnamed() bool {
 }
 
 // dialRAX connects to raxService. The phone has wait to give its first
-// answer.
+// answer. A session an earlier one may have left on the phone goes first
+// (endOrphan).
 func dialRAX(ctx context.Context, entry goios.DeviceEntry, wait time.Duration) (*raxSession, error) {
+	udid := entry.Properties.SerialNumber
+	log := raxLog(udid)
+	endOrphan(ctx, entry, log)
+	procs := axProcesses
 	type result struct {
 		c   *dtx.Connection
 		err error
@@ -220,10 +260,15 @@ func dialRAX(ctx context.Context, entry goios.DeviceEntry, wait time.Duration) (
 		}()
 		return nil, ctx.Err()
 	}
-	s := &raxSession{conn: conn, ch: conn.GlobalChannel(), done: make(chan struct{}), treeCh: make(chan struct{})}
+	s := &raxSession{
+		conn: conn, ch: conn.GlobalChannel(), done: make(chan struct{}), treeCh: make(chan struct{}),
+		udid: udid, tun: tunnelOf(entry), log: log,
+	}
 	conn.MessageDispatcher = s
 	s.ch.RegisterMethodForRemote("hostAPIVersion")
-	go s.answerVersion()
+	actx, stop := context.WithCancel(context.Background())
+	go s.watch(stop)
+	go s.answerVersion(actx)
 	s.ch.MethodCallAsync("_notifyOfPublishedCapabilities:", map[string]any{
 		"com.apple.private.DTXBlockCompression": uint64(2),
 		"com.apple.private.DTXConnection":       uint64(1),
@@ -244,19 +289,30 @@ func dialRAX(ctx context.Context, entry goios.DeviceEntry, wait time.Duration) (
 		s.Close()
 		return nil, fmt.Errorf("remote accessibility: %w", err)
 	}
+	s.yes.Store(true)
+	go s.readDaemon(entry, procs)
 	return s, nil
 }
 
-// answerVersion answers the phone's hostAPIVersion question as Xcode does.
-func (s *raxSession) answerVersion() {
-	ctx, cancel := context.WithCancel(context.Background())
-	go func() {
-		select {
-		case <-s.done:
-		case <-s.conn.Closed():
+// watch stops answerVersion once the connection ends. An end that came
+// under the session, before Close, with the tunnel, leaves the session on
+// the phone (orphaned); the phone closing it leaves nothing.
+func (s *raxSession) watch(stop context.CancelFunc) {
+	<-s.conn.Closed()
+	stop()
+	select {
+	case <-s.done: // Close's goodbye tells what happened
+	default:
+		if s.tunnelGone() {
+			s.orphaned("the tunnel closed under the session")
 		}
-		cancel()
-	}()
+	}
+}
+
+// answerVersion answers the phone's hostAPIVersion question as Xcode does,
+// until ctx ends with the connection: during the goodbye too, should the
+// phone ask then.
+func (s *raxSession) answerVersion(ctx context.Context) {
 	for {
 		msg, err := s.ch.ReceiveMethodCallWithTimeout(ctx, "hostAPIVersion")
 		if err != nil {
@@ -436,6 +492,12 @@ func (s *raxSession) request(ctx context.Context, r axpRequest) (*axpResponse, e
 		s.mu.Unlock()
 		return nil, errRAXTimeout
 	}
+	select {
+	case <-s.done: // saying goodbye: the phone is told nothing more
+		s.mu.Unlock()
+		return nil, errRAXClosed
+	default:
+	}
 	s.waiter = w
 	s.mu.Unlock()
 	fail := func(err error) (*axpResponse, error) {
@@ -462,6 +524,8 @@ func (s *raxSession) request(ctx context.Context, r axpRequest) (*axpResponse, e
 		return fail(ctx.Err())
 	case <-s.conn.Closed():
 		return fail(fmt.Errorf("remote accessibility: %w", errClosed(s.conn)))
+	case <-s.done:
+		return fail(errRAXClosed)
 	}
 }
 
@@ -676,11 +740,124 @@ func (s *raxSession) stringAttribute(ctx context.Context, o *axpObject, attr int
 	return axpString(r.Result), nil
 }
 
-// Close tells the phone this client is gone and closes the connection.
+// Close says goodbye and closes the connection, once. A session that told
+// the phone it needs accessibility tells it it no longer does (NO), and
+// waits up to raxByeWait for the phone to close the connection, which is
+// how it lets the session go; meanwhile it still answers the phone
+// (answerVersion). Without the goodbye the phone keeps the session, and
+// SpringBoard keeps working for it, until axauditd exits (GitHub issue
+// #283). The goodbye holds the tunnel open (Tunnel.hold). A broken
+// session's, which may wait for a busy phone, goes on in the background
+// rather than hold up the read that dropped it; the tunnel's Close waits
+// for it.
 func (s *raxSession) Close() {
 	s.once.Do(func() {
 		close(s.done)
-		s.ch.MethodCallAsync("clientNeedsAccessibility:", false)
-		s.conn.Close()
+		if !s.yes.Load() {
+			s.conn.Close()
+			return
+		}
+		release := func() {}
+		if s.tun != nil {
+			// A tunnel that already began to close takes no hold: the
+			// goodbye then finds it gone, or sees it go.
+			if r, ok := s.tun.hold(); ok {
+				release = r
+			}
+		}
+		s.mu.Lock()
+		broken := s.broken
+		s.mu.Unlock()
+		if broken {
+			go func() {
+				defer release()
+				s.bye()
+			}()
+			return
+		}
+		defer release()
+		s.bye()
 	})
+}
+
+// bye tells the phone the client no longer needs accessibility and waits
+// for it to close the connection, then closes it. A goodbye the phone did
+// not confirm leaves the session on it (orphaned).
+func (s *raxSession) bye() {
+	defer s.conn.Close()
+	if s.tunnelGone() {
+		s.orphaned("the tunnel closed under the session")
+		return
+	}
+	select {
+	case <-s.conn.Closed():
+		if !errors.Is(s.conn.Err(), io.EOF) {
+			// The reader stopped on something it could not read; the
+			// stream may still be up, and the phone's session with it.
+			s.ch.MethodCallAsync("clientNeedsAccessibility:", false)
+		}
+		return
+	default:
+	}
+	wait := cmp.Or(s.byeWait, raxByeWait)
+	start := time.Now()
+	s.ch.MethodCallAsync("clientNeedsAccessibility:", false)
+	t := time.NewTimer(wait)
+	defer t.Stop()
+	select {
+	case <-s.conn.Closed():
+		if s.tunnelGone() {
+			s.orphaned("the tunnel closed during the goodbye")
+			return
+		}
+		s.logger().Debug("iphone: remoteAXService session ended", "device", s.udid, "in", time.Since(start).Round(time.Millisecond))
+	case <-t.C:
+		s.logger().Warn("iphone: remoteAXService did not end the session", "device", s.udid, "wait", wait)
+		s.orphaned(fmt.Sprintf("no goodbye within %s", wait))
+	}
+}
+
+func (s *raxSession) logger() *slog.Logger { return logTo(s.log) }
+
+// tunnelGone reports whether the session's tunnel ended, or began to end
+// its connections: the connection did not close by the phone's choice then.
+func (s *raxSession) tunnelGone() bool { return s.tun != nil && s.tun.ended() }
+
+// orphaned notes, once, that the phone may still hold this session
+// (noteOrphan): it was told the client needs accessibility, and the
+// session ended without a goodbye the phone confirmed. While readDaemon
+// still reads axauditd's pid, it notes it once done.
+func (s *raxSession) orphaned(why string) {
+	if !s.yes.Load() {
+		return
+	}
+	s.mu.Lock()
+	if s.left != "" {
+		s.mu.Unlock()
+		return
+	}
+	s.left = why
+	pid, read := s.daemon, s.daemonRead
+	s.mu.Unlock()
+	if read {
+		noteOrphan(s.udid, pid, why, s.logger())
+	}
+}
+
+// readDaemon reads the pid of the axauditd serving the session, so a
+// session left on the phone can be ended with it (axorphan.go).
+func (s *raxSession) readDaemon(e goios.DeviceEntry, procs axLister) {
+	ctx, cancel := context.WithTimeout(context.Background(), orphanTimeout)
+	defer cancel()
+	pid, err := axauditdPID(ctx, e, procs)
+	if err != nil {
+		s.logger().Debug("iphone: axauditd's pid not read", "device", s.udid, "err", err)
+	}
+	s.mu.Lock()
+	s.daemon, s.daemonRead = pid, true
+	why := s.left
+	s.mu.Unlock()
+	if why != "" {
+		noteOrphan(s.udid, pid, why, s.logger())
+	}
 }

@@ -3,6 +3,7 @@ package ios
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/binary"
 	"encoding/json"
@@ -72,10 +73,55 @@ type Tunnel struct {
 	inUDP      atomic.Uint64 // packets that carry UDP (carriesUDP)
 	outPackets atomic.Uint64
 
+	// writing is set while outbound writes a packet it took from the link.
+	writing atomic.Bool
+	// holds are goodbyes under way that Close waits for (hold).
+	holds inFlight
+	// holdWait and flushWait bound Close's waits (tests); zero:
+	// tunnelHoldWait and tunnelFlushWait.
+	holdWait, flushWait time.Duration
+	// fwds are the forwarder's connections under way (forward).
+	fwdMu sync.Mutex
+	fwds  map[*fwd]struct{}
+	// ending is closed once Close begins to end connections (flush), after
+	// the goodbyes it waited for.
+	ending chan struct{}
+
 	closeOnce sync.Once
 	done      chan struct{}
-	errMu     sync.Mutex
-	err       error
+	// broken is closed when the tunnel failed (fail): Close then waits for
+	// nothing. nil in tests' tunnels.
+	broken chan struct{}
+	errMu  sync.Mutex
+	err    error
+}
+
+// fwd is one connection the forwarder carries for go-ios. up is closed
+// once what go-ios sent on it went into the stack, its FIN included.
+type fwd struct {
+	local net.Conn
+	up    chan struct{}
+}
+
+// tunnels are the open tunnels by their forwarder's port, so a service
+// connection made through one (Entry) finds it again (tunnelOf).
+var tunnels = struct {
+	sync.Mutex
+	m map[int]*Tunnel
+}{m: map[int]*Tunnel{}}
+
+// tunnelOf returns the open tunnel whose forwarder e dials, or nil.
+func tunnelOf(e goios.DeviceEntry) *Tunnel {
+	if !e.UserspaceTUN {
+		return nil
+	}
+	tunnels.Lock()
+	t := tunnels.m[e.UserspaceTUNPort]
+	tunnels.Unlock()
+	if t == nil || t.device.String() != e.Address {
+		return nil
+	}
+	return t
 }
 
 // tunnelParams is the CDTunnel handshake answer.
@@ -180,8 +226,12 @@ func newTunnel(udid string, conn io.ReadWriteCloser, p tunnelParams) (*Tunnel, e
 	t := &Tunnel{
 		udid: udid, stack: s, link: link, nic: nic, host: host, device: dev,
 		rsdPort: int(p.ServerRSDPort), mtu: mtu, conn: conn, listener: ln,
-		done: make(chan struct{}),
+		fwds: map[*fwd]struct{}{}, ending: make(chan struct{}),
+		done: make(chan struct{}), broken: make(chan struct{}),
 	}
+	tunnels.Lock()
+	tunnels.m[ln.Addr().(*net.TCPAddr).Port] = t
+	tunnels.Unlock()
 	go t.inbound()
 	go t.outbound()
 	go t.serve()
@@ -294,7 +344,9 @@ func carriesUDP(pkt []byte) bool {
 	return false
 }
 
-// outbound moves packets from the stack to the device, one Write each.
+// outbound moves packets from the stack to the device, one Write each. It
+// runs until done is closed, so Close's flush has it write what the stack
+// queued last.
 func (t *Tunnel) outbound() {
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() {
@@ -306,11 +358,14 @@ func (t *Tunnel) outbound() {
 		if pkt == nil {
 			return
 		}
+		t.writing.Store(true)
 		buf := pkt.ToBuffer()
 		data := buf.Flatten()
 		buf.Release()
 		pkt.DecRef()
-		if _, err := t.conn.Write(data); err != nil {
+		_, err := t.conn.Write(data)
+		t.writing.Store(false)
+		if err != nil {
 			t.fail(fmt.Errorf("tunnel write: %w", err))
 			return
 		}
@@ -348,8 +403,22 @@ func (t *Tunnel) forward(c net.Conn) {
 		return
 	}
 	defer remote.Close()
+	f := &fwd{local: c, up: make(chan struct{})}
+	t.fwdMu.Lock()
+	t.fwds[f] = struct{}{}
+	t.fwdMu.Unlock()
+	defer func() {
+		t.fwdMu.Lock()
+		delete(t.fwds, f)
+		t.fwdMu.Unlock()
+	}()
 	errc := make(chan error, 2)
-	go func() { _, err := io.Copy(remote, c); remote.CloseWrite(); errc <- err }()
+	go func() {
+		_, err := io.Copy(remote, c)
+		remote.CloseWrite()
+		close(f.up)
+		errc <- err
+	}()
 	go func() { _, err := io.Copy(c, remote); errc <- err }()
 	select {
 	case <-errc:
@@ -359,10 +428,14 @@ func (t *Tunnel) forward(c net.Conn) {
 
 func (t *Tunnel) fail(err error) {
 	t.errMu.Lock()
-	if t.err == nil {
+	first := t.err == nil
+	if first {
 		t.err = err
 	}
 	t.errMu.Unlock()
+	if first && t.broken != nil {
+		close(t.broken)
+	}
 	t.Close()
 }
 
@@ -509,19 +582,174 @@ func (s TunnelStats) since(then TunnelStats) TunnelStats {
 	}
 }
 
-// Close tears the tunnel down. It is safe to call more than once.
+const (
+	// tunnelHoldWait bounds how long Close waits for goodbyes under way
+	// (hold): each ends within raxByeWait of its start.
+	tunnelHoldWait = raxByeWait + 250*time.Millisecond
+	// tunnelFlushWait bounds how long Close lets the last packets out: what
+	// go-ios wrote by then, the FINs, and the stack's queue. Over USB a
+	// packet goes out in well under a millisecond.
+	tunnelFlushWait = 200 * time.Millisecond
+	// forwardDrain is how long a connection still open at Close has to pass
+	// on what go-ios already wrote to it before its FIN.
+	forwardDrain = 20 * time.Millisecond
+	// flushPoll and flushQuiet: the stack's queue counts as written once
+	// outbound found it empty, and wrote nothing, flushQuiet polls in a row.
+	flushPoll  = 2 * time.Millisecond
+	flushQuiet = 5
+)
+
+// hold keeps Close from tearing the tunnel down until release is called,
+// or tunnelHoldWait passed: a goodbye under way holds it, so its last words
+// reach the device. It refuses (ok false) once Close began.
+func (t *Tunnel) hold() (release func(), ok bool) { return t.holds.add() }
+
+// ended reports whether the tunnel ended, or began to end its connections:
+// a connection that closed then did not close by the device's choice.
+func (t *Tunnel) ended() bool {
+	if t.Err() != nil {
+		return true
+	}
+	select {
+	case <-t.ending:
+		return true
+	case <-t.done:
+		return true
+	default:
+		return false
+	}
+}
+
+// Close tears the tunnel down. It is safe to call more than once. A tunnel
+// that still works first waits for goodbyes under way (hold), ends the
+// forwarder's connections after what go-ios wrote to them, and lets the
+// stack's queue out, so last words and FINs reach the device; a broken
+// one closes at once.
 func (t *Tunnel) Close() error {
 	t.closeOnce.Do(func() {
-		close(t.done)
 		if t.listener == nil { // a test's tunnel, with nothing behind it
+			close(t.done)
 			return
 		}
-		t.listener.Close()
+		tunnels.Lock()
+		if p := t.listener.Addr().(*net.TCPAddr).Port; tunnels.m[p] == t {
+			delete(tunnels.m, p)
+		}
+		tunnels.Unlock()
+		t.listener.Close() // no new connections
+		if t.Err() == nil {
+			t.holds.wait(cmp.Or(t.holdWait, tunnelHoldWait), t.broken)
+			close(t.ending)
+			t.flush(cmp.Or(t.flushWait, tunnelFlushWait))
+		}
+		close(t.done)
 		t.conn.Close()
 		t.link.Close()
 		t.stack.Close()
 	})
 	return nil
+}
+
+// flush ends the forwarder's connections after what go-ios wrote to them,
+// and lets outbound write what the stack queued, for up to d or until the
+// tunnel breaks.
+func (t *Tunnel) flush(d time.Duration) {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	t.fwdMu.Lock()
+	fs := make([]*fwd, 0, len(t.fwds))
+	for f := range t.fwds {
+		fs = append(fs, f)
+	}
+	t.fwdMu.Unlock()
+	for _, f := range fs {
+		f.local.SetReadDeadline(time.Now().Add(forwardDrain))
+	}
+	for _, f := range fs {
+		select {
+		case <-f.up:
+		case <-timer.C:
+			return
+		case <-t.broken:
+			return
+		}
+	}
+	tick := time.NewTicker(flushPoll)
+	defer tick.Stop()
+	for quiet, sent := 0, t.outPackets.Load(); quiet < flushQuiet; {
+		select {
+		case <-tick.C:
+		case <-timer.C:
+			return
+		case <-t.broken:
+			return
+		}
+		now := t.outPackets.Load()
+		if t.link.NumQueued() == 0 && !t.writing.Load() && now == sent {
+			quiet++
+		} else {
+			quiet = 0
+		}
+		sent = now
+	}
+}
+
+// inFlight counts calls under way that something waits for before it goes
+// on: goodbyes before their tunnel closes (Tunnel.hold), a phone's Close
+// before Pinky quits (Provider.Close).
+type inFlight struct {
+	mu     sync.Mutex
+	n      int
+	idle   chan struct{} // closed when n drops to 0 while wait waits
+	closed bool          // wait began: no new calls
+}
+
+// add counts one call until done; done may be called more than once. Once
+// wait began it refuses: ok is false, and done does nothing.
+func (f *inFlight) add() (done func(), ok bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.closed {
+		return func() {}, false
+	}
+	f.n++
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			f.n--
+			if f.n == 0 && f.idle != nil {
+				close(f.idle)
+				f.idle = nil
+			}
+		})
+	}, true
+}
+
+// wait refuses new calls and waits for those under way, for up to d or
+// until stop is closed. It reports whether they all ended.
+func (f *inFlight) wait(d time.Duration, stop <-chan struct{}) bool {
+	f.mu.Lock()
+	f.closed = true
+	if f.n == 0 {
+		f.mu.Unlock()
+		return true
+	}
+	if f.idle == nil {
+		f.idle = make(chan struct{})
+	}
+	idle := f.idle
+	f.mu.Unlock()
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-idle:
+		return true
+	case <-t.C:
+	case <-stop:
+	}
+	return false
 }
 
 func errTunnelClosed(cause error) error {

@@ -346,7 +346,7 @@ How it was found: Xcode's `AccessibilityAudit.framework` (in `Xcode.app/Contents
 The protocol, as iOS 27.0.1 speaks it:
 
 - DTX on the tunnel (`com.apple.accessibility.axAuditDaemon.remoteAXService`), global channel only. Send `_notifyOfPublishedCapabilities:`; `deviceAPIVersion` answers 26.
-- `clientNeedsAccessibility:` with YES is required: without it requests get no answer. NO makes the phone close the connection, so it means goodbye. The phone then asks the host `hostAPIVersion` (Xcode answers 7, and so does Pinky).
+- `clientNeedsAccessibility:` with YES is required: without it requests get no answer. NO makes the phone close the connection, so it means goodbye. The phone asks the host `hostAPIVersion` (Xcode answers 7, and so does Pinky); whether it asks only after YES, or also as NO ends the session, was not recorded. Pinky answers until the connection closes, during the goodbye too; before 2026-12-06 it stopped answering as it sent NO, and closed the connection right after ("Sessions left on the phone", GitHub issue #283).
 - A request is an `NSKeyedArchiver` archive (secure coding) of `AXPTranslatorRequest` {`requestType`, `attributeType`, `actionType`, `clientType` (Xcode's cached-tree client type, 2), `parameters`, `translation` (`AXPTranslationObject` {`pid`, `objectID`, `isApplicationElement`, ...})}, sent as the `NSData` argument of `processDataFromHost:`. The answer comes as `processDataFromRemoteDevice:` with an archived `AXPTranslatorResponse` {`associatedRequestType`, `attribute`, `resultData`, `associatedTranslationObject`, `notification`, `error`}.
 - Request types used: 2 one attribute (`attributeType`), 4 the frontmost app's element (18–19 ms), 5 several attributes with `parameters` {`attributes`: [numbers]} (the key `AXPAttributes` gives an empty answer). 11 is the tree dump the phone pushes; asked for by the host, it got no answer.
 - Answers carry no request ID, so requests go one at a time: 5–60 ms each when the phone is idle, about 10 ms per element in a walk. A request for all 131 attributes at once got no answer within 2 s; a session with a request that timed out is dropped, since its late answer would be read as the next one's.
@@ -1334,6 +1334,55 @@ An iPhone 16 Pro on iOS 27.0.1 over Wi-Fi (Windows, remote agents over Tailscale
 Tests: `TestDeviceRestsAndWakes`, `TestDeviceWakeFails` (a fake tunnel and redial: no rest while working, watched or recently used; one dial for concurrent callers; a resting phone is not gone, a failed wake is), `TestWDADeviceIdleKeepsRunner` (a fake WebDriverAgent: the runner stays, the session ends once, the next request makes a new one), `TestWDADeviceTheirsNeverRests`, and the gateway's `TestIdleWiFiPhoneLockSlower`.
 
 **A phone must still confirm:** that resting removes the stutter the reporter saw on iOS 27; how long the first call after a rest takes over Wi-Fi; that the mirror opening on a resting phone shows a picture; and that a resting phone still locks by itself and pauses and resumes. Whether the helper's runner alone slows a phone below iOS 27 is not known; if it does, Pause connection is the way out.
+
+## Sessions left on the phone (GitHub issue #283, 2026-12-06)
+
+An iPhone Air on iOS 27.2.1 over Wi-Fi (Pinky 2026.1206.3 and 2026.1206.7, macOS 27.2, default settings) stayed slow once Pinky rested it: SpringBoard at 90–100% CPU and the home screen scrolling at 10–40 fps, until axauditd exited. From the reporter's phone log and their own client:
+
+- While Pinky rested, the phone never logged `needsAX: 0`. About 30 s later it logged `RSD handler: Socket transport disconnect action fired` and `connectionInterrupted`, with no cancel and no dealloc, and SpringBoard's loop went on.
+- YES, then a disconnect without NO: the same.
+- YES, NO, then closing the connection at once while the transport stayed up: cancel and dealloc, and the loop stopped.
+- Once a session was left, no other client cleared it; only axauditd exiting did.
+
+The report also has 14 axauditd crash reports (`dispatch_sync called on queue already owned by current thread`, in `-[AXPTranslationObject remoteDebugDescription]`), which may belong with "Accessibility that stops answering" (#248) and were not looked into.
+
+**Why.** `raxSession.Close` sent NO and closed the connection at once, and stopped answering `hostAPIVersion` before that. On a rest or a quit the tunnel closed right after, and `Tunnel.Close` began by closing `done`: `outbound` stopped and dropped the packets the stack still queued, and `forward` returned without its connections' FINs going out. So the NO, and the end of the connection, most likely never reached the phone, which saw the transport drop instead: the reporter's second case.
+
+**The goodbye** (`raxSession.Close`). A session that sent YES sends NO and waits up to `raxByeWait` (1 s) for the phone to close the connection, which is how it lets the session go; it answers `hostAPIVersion` until the connection ends. It runs once, and a wait that runs out logs Warn `iphone: remoteAXService did not end the session`. Every end of a session goes through it, and none waits under `svcMu`:
+
+- a rest: `restIfIdle` closes the sessions after `svcMu`, before the tunnel;
+- `Device.Close`: Pinky quitting, the restart for an update (`restartForUpdate` quits the app, and `runApp` returns through its deferred `rg.Close()`), and a phone paused or removed, which the gateway closes in the background; `Provider.Close` waits up to `deviceCloseWait` (3 s) for phones still closing, so a phone paused just before Pinky quits says goodbye too;
+- `freshAX`, and a session dropped because a request timed out (`raxHeld`). A dropped session's goodbye goes on in the background, so the read that dropped it does not wait; it holds the tunnel (`Tunnel.hold`), whose Close waits for it.
+
+The gateway closes phones one after another as Pinky quits, so each adds its goodbye and its tunnel's flush, at most about 1.2 s (`raxByeWait` and `tunnelFlushWait`); how long a phone takes to close the connection after NO was not measured. A session that a closing device's dial brings in (`raxReady`) says goodbye under `svcMu`, which holds up that device's Close for as long.
+
+**The tunnel's last packets** (`Tunnel.Close`). A tunnel that still works stops taking connections, waits for goodbyes under way (`hold`, up to `tunnelHoldWait`, 1.25 s), gives each forwarded connection `forwardDrain` (20 ms) to pass on what go-ios wrote to it and sends its FIN, and lets `outbound` write what the stack queued until the queue stays empty for `flushQuiet` polls; all of that within `tunnelFlushWait` (200 ms). Only then does it stop `outbound` and close the stream. A broken tunnel (`fail`) waits for nothing, also when it breaks during these waits. Close stays safe to call more than once, and a test's tunnel without a listener closes as before. This carries every service's last words, the inspector's session's too. A forwarded connection closed with unread data still ends with a reset, as before.
+
+**Evidence, and the cleanup** (`axorphan.go`). A session that sent YES and ended without a goodbye the phone confirmed may be left on it: its connection ended because the tunnel broke (Wi-Fi dropped, the Mac slept; `watch`), the tunnel closed during the goodbye, or the phone did not close the connection within `raxByeWait`. Pinky then notes, once per session, the pid of the axauditd that served it (`noteOrphan`, Info `iphone: remoteAXService session may be left on the phone`), which `readDaemon` reads from the CoreDevice process list right after YES. A connection the phone closed while the tunnel stayed up is how the phone lets a session go: nothing is noted. Before the next session on that phone connects (`dialRAX`), `endOrphan` takes the evidence, so each piece is acted on once, and lists the phone's processes again. If that pid is still axauditd, it ends it through DVT's process control (`KillProcess`), waits `orphanSettle` (300 ms), lists again and logs the outcome with the device, the pid and why: Info `iphone: ended the axauditd holding a session left on the phone`, or Warn when it still runs. When the pid is gone or belongs to another process, it logs that and ends nothing; when the list or the kill fails, it logs a Warn and the new session goes ahead. launchd starts axauditd again for the new session. Without evidence Pinky never ends axauditd: not on every connection, and not for a read that failed. A session that ends before YES, or whose axauditd's pid could not be read, leaves none.
+
+**Not across restarts.** The evidence lasts as long as Pinky runs. Most sessions left come from what the running Pinky sees: a tunnel that broke, a goodbye that ran out. Covering Pinky crashing or being killed would mean writing to disk at every YES and every goodbye, and a record read at the next start may be hours old, from before the phone restarted or axauditd exited by itself. If it is ever needed, the record belongs beside the helper's run records (`runRecords`, `RunDir`). Until then, restarting the iPhone clears a session a crashed Pinky left.
+
+**Risks.**
+
+- Ending axauditd disconnects its other clients on that phone (Xcode's Accessibility Inspector, another Pinky); launchd starts it again on demand.
+- A goodbye the phone did not confirm within 1 s counts as evidence, though by the reporter's test a NO followed by a close over a working transport ends the session. When the NO got through and the phone was only slow (a phone building a push makes requests wait up to 4.6 s), Pinky ends an axauditd that held nothing: one needless restart of the daemon, which the next session's first read waits for.
+- iOS may refuse to end the daemon. That leaves a Warn line, and the session stays until the phone restarts.
+- A pid that now belongs to another process is left alone (the name check). A new axauditd under the same pid would be ended, but XNU hands out pids in order, so that takes a wrap-around within one run of Pinky.
+
+**Not covered.** The stuck daemon of #248 ("The stuck daemon" below): its sessions get no answer, let alone YES, so they leave no evidence. Ending axauditd might help there too; it was not tried, and Pinky still asks the person to restart the iPhone.
+
+**Not yet tried on a phone.** None of this ran on a phone: that the NO now reaches it, so it logs `needsAX: 0` and SpringBoard calms down after a rest or a quit; how soon it closes the connection after NO, and whether it asks `hostAPIVersion` then; that DVT's `KillProcess` ends axauditd on iOS 27, and a new session then reads the screen. `TestDeviceEndsAXAuditd` (`axorphan_device_test.go`, tag `device`) tries the last two: it closes a session as `freshAX` does and checks that nothing was noted, then notes the axauditd that served it as evidence and checks that the next session ends it, that a fresh process list no longer shows it, and that the screen reads. It disconnects that phone's other axauditd clients.
+
+```sh
+PINKY_DEVICE=<udid> scripts/devlock.sh <udid> go test -tags device -count=1 -run '^TestDeviceEndsAXAuditd$' -v ./internal/driver/ios/
+```
+
+**Tests** (`raxbye_test.go`: a fake remoteAXService reached straight or through a real `Tunnel` to a network stack of the test's, and a fake process list and process control). Each fails with its part of the change taken out.
+
+- `TestRAXCloseWaitsForGoodbye` (Close returns once the phone closed the connection, nothing noted), `TestRAXSilentGoodbyeEndsDaemonBeforeNextSession` (a phone that keeps the session: Close returns after the wait and logs it, the next session ends that axauditd before it connects, the one after ends nothing), `TestRAXAnswersHostAPIVersionDuringGoodbye`.
+- `TestTunnelCloseDeliversLastWrite` (the last write and the FIN reach the device over a slow link), `TestTunnelCloseWaitsForGoodbyes` (a goodbye holds Close; a closing tunnel takes no new one; a broken tunnel, or one that breaks while Close waits, waits for nothing).
+- `TestRAXBrokenSessionGoodbyeBeforeTunnelCloses`, `TestDeviceSaysGoodbyeBeforeTunnelCloses` (`Device.Close` and a rest: NO before the tunnel closes, `svcMu` free meanwhile), `TestProviderCloseWaitsForClosingPhones`.
+- `TestRAXEvidence` (the tunnel breaks: noted once; the phone closes the connection: nothing), `TestEndOrphan` (the same axauditd, the pid now another process, axauditd under another pid, no evidence, an unknown pid, the list or the kill failing, an axauditd that survives; each once).
 
 ## Typing through the helper (GitHub issue #101, 2026-11-13)
 

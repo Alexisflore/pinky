@@ -184,7 +184,14 @@ type Device struct {
 	shotUIDOff bool
 
 	imageDir string // Pinky's folder for developer disk images (checkup.go)
+
+	// closes counts Close under way for the provider, which waits for it
+	// as Pinky quits (Provider.Close); nil when the device is not its.
+	closes *inFlight
 }
+
+// countCloses has Close count itself in c while it runs.
+func (d *Device) countCloses(c *inFlight) { d.closes = c }
 
 // Open connects to a device: its tunnel and the services on it. It goes
 // over USB when it can, and over Wi-Fi when info.Connection is "wifi". It
@@ -1231,8 +1238,14 @@ func (d *Device) Touch(ctx context.Context, a driver.TouchAction, p screen.Point
 }
 
 // Close implements driver.Device. It lifts any held finger, stops the
-// stream on the device and closes the tunnel.
+// stream on the device, says goodbye to remoteAXService (raxSession.Close)
+// and closes the tunnel.
 func (d *Device) Close() error {
+	if d.closes != nil {
+		if end, ok := d.closes.add(); ok {
+			defer end()
+		}
+	}
 	d.mu.Lock()
 	if d.closed {
 		d.mu.Unlock()
@@ -1271,13 +1284,15 @@ func (d *Device) Close() error {
 	if d.ax != nil {
 		d.ax.Close()
 	}
-	if d.rax != nil {
-		d.rax.Close()
-	}
+	rax := d.rax
+	d.rax = nil
 	if d.pb != nil {
 		d.pb.Close()
 	}
 	d.svcMu.Unlock()
+	if rax != nil {
+		rax.Close() // waits for the phone's goodbye, so not under svcMu
+	}
 	if s := d.procs.take(true); s != nil {
 		s.Close()
 	}
