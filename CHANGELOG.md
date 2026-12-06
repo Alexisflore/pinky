@@ -2,6 +2,13 @@
 
 What changed for people in each release of Pinky, newest first. A version is the release's date in Asia/Shanghai and that day's count: 2026.1107.2 is the second release of 7 November 2026. Notes wait under "Unreleased" until the next release takes them; see [docs/RELEASING.md](docs/RELEASING.md).
 
+## Unreleased
+
+- After Pinky restarts, the phones it has connected to stay on the list, offline until they're back, and show when they were last connected.
+- When another program's adb server can't reach phones on your network and nothing is using it, Pinky now restarts it by itself and connects your phones on Wi-Fi again.
+- Android phones on Wi-Fi that this computer's adb server can't reach now say so on their page and in the list.
+- Their page and Checkup offer Restart adb server…, which asks first, since it disconnects the other phones and programs using the server.
+
 ## 2026.1206.11 (2026-12-06)
 
 - On an iPhone, screen reads of heavy web pages now come back complete instead of stopping partway: Pinky waits longer for the parts of the page that are slow to answer. Thanks @jryang2026-code for measuring it and for the fix.
