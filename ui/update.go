@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"net"
 	"os"
 	"slices"
@@ -173,7 +172,7 @@ func (a *app) checked(r *update.Release, err error) {
 			s.checkErr = locales.UpdateDevBuild()
 		}
 	case err != nil:
-		log.Printf("pinky: update check: %v", err)
+		a.logWarn("pinky: update check failed", "err", err)
 		if asked {
 			s.checkErr = locales.UpdateCheckFailed(updateError(err))
 		}
@@ -297,7 +296,7 @@ func (a *app) installUpdate(auto bool) {
 	r := *s.rel
 	ctx, cancel := context.WithCancel(a.ctx)
 	s.phase, s.auto, s.done, s.total, s.err, s.cancel, s.file = updDownloading, auto, 0, r.Asset.Size, "", cancel, ""
-	log.Printf("pinky: updating to %s (automatic: %v)", r.Version, auto)
+	a.logInfo("pinky: updating", "version", r.Version, "automatic", auto)
 	go func() {
 		p, err := u.Prepare(ctx, r, func(done, total int64) {
 			a.post(func() { s.done, s.total = done, total })
@@ -314,7 +313,7 @@ func (a *app) prepared(p *update.Prepared, err error) {
 			s.phase = updIdle
 			return
 		}
-		log.Printf("pinky: update: %v", err)
+		a.logWarn("pinky: update failed", "automatic", s.auto, "err", err)
 		if s.auto {
 			// Quietly, and again later: an hour, four, then once a day.
 			s.failures++
@@ -341,11 +340,13 @@ func (a *app) prepared(p *update.Prepared, err error) {
 	case update.MethodInstaller:
 		// The installer replaces Pinky; it must not be running then.
 		if err := mygo.Shell.OpenPath(p.File); err != nil {
+			a.logWarn("pinky: could not open the update's installer", "version", p.Release.Version, "err", err)
 			s.phase, s.err = updFailed, locales.UpdateOpenInstallerFailed(err.Error())
 			return
 		}
 		a.opt.Updates.MarkRestart()
 		s.phase = updRestarting
+		a.logInfo("pinky: quitting for the update's installer", "version", p.Release.Version)
 		s.quit()
 	default:
 		s.phase, s.file = updIdle, p.File
@@ -368,7 +369,7 @@ func (a *app) restartForUpdate() {
 		Env:        relaunchEnv(os.Environ()),
 	}
 	if err := s.prepared.Staged.Swap(opt); err != nil {
-		log.Printf("pinky: update: %v", err)
+		a.logWarn("pinky: could not restart for the update", "version", s.prepared.Release.Version, "err", err)
 		s.prepared.Staged.Discard()
 		s.prepared, s.phase, s.err = nil, updFailed, updateError(err)
 		return
@@ -376,7 +377,7 @@ func (a *app) restartForUpdate() {
 	// Agents connected through `pinky mcp` wait for the new version.
 	a.opt.Updates.MarkRestart()
 	s.phase = updRestarting
-	log.Printf("pinky: restarting for version %s", s.prepared.Release.Version)
+	a.logInfo("pinky: restarting for the update", "version", s.prepared.Release.Version, "automatic", s.auto)
 	s.quit()
 }
 
