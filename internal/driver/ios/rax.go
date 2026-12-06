@@ -29,8 +29,9 @@ const (
 	raxHostAPIVersion = 7
 	// raxClientType is the cached tree client type Xcode uses.
 	raxClientType = 2
-	// raxRequestTimeout bounds one request; answers take 5–60 ms over USB.
-	raxRequestTimeout = 2 * time.Second
+	// raxRequestTimeout bounds one request; answers take 5–60 ms on native
+	// screens over USB, and 2–3.5 s on heavy WebKit pages (#285).
+	raxRequestTimeout = 4 * time.Second
 )
 
 // AXP request types, as iOS 27 answers them. The numbers are the cases of

@@ -62,7 +62,7 @@ func (d *Device) tunnelOnly() bool {
 }
 
 // raxLimits bound one walk over remoteAXService.
-var raxLimits = walkLimits{MaxElements: 400, Budget: 4 * time.Second}
+var raxLimits = walkLimits{MaxElements: 400, Budget: 6 * time.Second}
 
 // raxLimitsWiFi bound one walk over Wi-Fi, where each of its requests (one
 // per node, one after the other) takes tens of milliseconds instead of a
