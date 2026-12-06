@@ -16,13 +16,14 @@ import (
 // does, without asking anyone. A build signed with another key, such as
 // one signed with the public key every build had until 2026-11-08, cannot
 // be updated in place: it is turned off, uninstalled (Pinky's own package
-// only) and replaced. Either way the service is off afterwards, as after
-// any task: Pinky turns it on while an agent works on the phone, and the
-// person may be using the phone now. An update in place leaves it on where
-// the end of a task would: Pinky on the phone keeps it on (on-phone mode),
-// another client uses it, or the person turned it on on a phone where only
-// they can (manual). It refuses with driver.ErrNeedsPerson when the phone
-// would show a dialog (Google Play Protect checks adb installs), and does
+// only, and all of the app's data with it, see replaceCompanion) and
+// replaced. Either way the service is off afterwards, as after any task:
+// Pinky turns it on while an agent works on the phone, and the person may
+// be using the phone now. An update in place leaves it on where the end
+// of a task would: Pinky on the phone keeps it on (on-phone mode), another
+// client uses it, or the person turned it on on a phone where only they
+// can (manual). It refuses with driver.ErrNeedsPerson when the phone would
+// show a dialog (Google Play Protect checks adb installs), and does
 // nothing while the driver has the service on.
 func (d *Device) UpdateCompanion(ctx context.Context) (driver.CompanionUpdate, error) {
 	var res driver.CompanionUpdate
