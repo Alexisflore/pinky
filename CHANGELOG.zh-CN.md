@@ -2,6 +2,10 @@
 
 Pinky 每个版本给用户带来了哪些变化，最新的在最前面。版本号是发布当天的日期（Asia/Shanghai 时区）加上当天的序号：2026.1107.2 是 2026 年 11 月 7 日的第二个版本。还没发布的说明先放在“Unreleased”下面，由下一个版本带走。英文版见 [CHANGELOG.md](CHANGELOG.md)；发布流程见 [docs/RELEASING.md](docs/RELEASING.md)。
 
+## Unreleased
+
+- 用 Android 手机上的 Pinky 自己做任务时，从电脑更新它不会再关掉它的无障碍服务，不用每次更新后再去重新开启。自动更新和在手机卡片上点「更新」都是这样。感谢 @LumenYoung 反馈。
+
 ## 2026.1206.4 (2026-12-06)
 
 - 通过 Wi-Fi 连接 iPhone 时，隔一阵再读屏，取画面不会再要两秒以上：Pinky 现在随时备着视频的最新画面。再次感谢 @SamuelZ12 提供日志。
