@@ -156,7 +156,8 @@ type Device struct {
 	web         webCache                      // which processes of a walk are WebKit's web content
 	foreground  func(context.Context) []axApp // for tests: the app states the inspector reported
 	sb          springBoardWatch
-	capture     captureMarks // what screenshots did not show (capture.go)
+	at          assistiveTouchWatch // AssistiveTouch's button and menu (assistivetouch.go)
+	capture     captureMarks        // what screenshots did not show (capture.go)
 	pb          *pbConn
 
 	procs procConn // the connection the process list is read on (apps.go)

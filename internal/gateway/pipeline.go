@@ -1007,6 +1007,13 @@ func (g *Gateway) prepare(ctx context.Context, l *lease, a Action, cur *screen.S
 		if !ok {
 			return nil, g.attachScreen(l, errResult(ErrNotFound, "[%d] is not on the screen anymore. Nothing was done.", ref), cur)
 		}
+		if e.Bounds.Empty() && e.Path == assistiveTouchPath {
+			// AssistiveTouch's open menu, listed without a place so that
+			// nothing by ref goes into it (reach.go): tapping where it lies
+			// would press one of its items. Another read would not place it.
+			menu, _ := atMenuOn(cur)
+			return nil, errResult(ErrInvalidArgument, "[%d] is AssistiveTouch's menu, %s. Nothing was done. To close it, %s.", ref, atMenuItems, atMenuClose(menu))
+		}
 		if e.Bounds.Empty() {
 			p.unplaced = true
 			return nil, errResult(ErrNotFound, "[%d] has no position on the screen; tap by x and y instead.", ref)
@@ -1033,6 +1040,9 @@ func (g *Gateway) prepare(ctx context.Context, l *lease, a Action, cur *screen.S
 		} else {
 			if !inBounds(*a.Point) {
 				return p, errResult(ErrInvalidArgument, "%d,%d is outside the %dx%d screen.", a.Point.X, a.Point.Y, cur.Width, cur.Height)
+			}
+			if res := onATMenu(cur, *a.Point); res != nil {
+				return p, res
 			}
 			p.point = *a.Point
 			p.target = hitTest(cur, p.point)
@@ -1087,6 +1097,9 @@ func (g *Gateway) prepare(ctx context.Context, l *lease, a Action, cur *screen.S
 		if a.From != nil {
 			if !inBounds(*a.From) || !inBounds(*a.To) {
 				return p, errResult(ErrInvalidArgument, "from and to must lie inside the %dx%d screen.", cur.Width, cur.Height)
+			}
+			if res := onATMenu(cur, *a.From); res != nil {
+				return p, res
 			}
 			p.from, p.to = *a.From, *a.To
 			p.target = hitTest(cur, p.from)
