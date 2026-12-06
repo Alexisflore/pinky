@@ -36,6 +36,7 @@ var (
 	_ wifiSetter             = (*gateway.Gateway)(nil)
 	_ foundChooser           = (*gateway.Gateway)(nil)
 	_ deviceServiceRestarter = (*gateway.Gateway)(nil)
+	_ serverRestarter        = (*gateway.Gateway)(nil)
 
 	_ mediaPather            = (*fakeapi.API)(nil)
 	_ agentLister            = (*fakeapi.API)(nil)
@@ -67,4 +68,5 @@ var (
 	_ wifiSetter             = (*fakeapi.API)(nil)
 	_ foundChooser           = (*fakeapi.API)(nil)
 	_ deviceServiceRestarter = (*fakeapi.API)(nil)
+	_ serverRestarter        = (*fakeapi.API)(nil)
 )

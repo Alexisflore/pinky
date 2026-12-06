@@ -68,6 +68,9 @@ func (g *Gateway) Devices() []DeviceView {
 			v.UnlockUntil = w.until
 		}
 		v.UnlockRefused = g.pinRefused[d.id]
+		if !d.online {
+			v.LastSeen = d.lastSeen
+		}
 		out = append(out, v)
 	}
 	return out
@@ -145,6 +148,12 @@ func (g *Gateway) statusLocked(d *device, open []approval.Info) (DeviceStatus, s
 		if d.info.Setup == driver.SetupNotOnWiFi && l == nil {
 			// Unplugged, and not seen on Wi-Fi (wifi.go).
 			return DeviceOffline, "Not seen on Wi-Fi"
+		}
+		if d.info.Setup == driver.SetupServerNoNetwork && l == nil {
+			// On the network, where Pinky reaches it but the computer's adb
+			// server does not (internal/driver/android/offnet.go): its
+			// page offers to restart the server (serverrestart.go).
+			return DeviceOffline, "adb server can't reach the network"
 		}
 		line := "Offline"
 		if d.info.Detail != "" && d.info.State != driver.StateOnline {

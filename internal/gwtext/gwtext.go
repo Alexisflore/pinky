@@ -1073,6 +1073,8 @@ func statusLine(d gateway.DeviceView) string {
 		return locales.GwStatusLostOnHotspot()
 	case "Not seen on Wi-Fi":
 		return locales.GwStatusNotSeenOnWiFi()
+	case "adb server can't reach the network":
+		return locales.GwStatusServerNoNetwork()
 	case "Connecting":
 		return locales.GwStatusConnecting()
 	case "Moving to Wi-Fi":

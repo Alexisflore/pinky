@@ -283,6 +283,7 @@ func New(o Options) (*Gateway, error) {
 		g.loadRemoved()
 		g.loadKnown()
 		g.loadPaused()
+		g.loadSeen()
 	}
 	g.approvals = approval.New(approval.Options{
 		Timeout:  o.ApprovalTimeout,
@@ -339,15 +340,28 @@ func (g *Gateway) Close() error {
 	g.rec.close()
 	g.mu.Lock()
 	var devs []driver.Device
+	var connected []string
 	for _, d := range g.devices {
 		if d.dev != nil {
 			devs = append(devs, d.dev)
 			d.dev = nil
 		}
+		if d.online {
+			connected = append(connected, d.id)
+		}
 	}
 	g.mu.Unlock()
 	for _, dev := range devs {
 		dev.Close()
+	}
+	if g.store != nil && len(connected) > 0 {
+		// When Pinky last had them, for their cards at the next start
+		// (seen.go).
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		if err := g.store.SeenDevicesAt(ctx, connected, time.Now()); err != nil {
+			g.log.Warn("history: when the phones were last seen", "err", err)
+		}
+		cancel()
 	}
 	// Providers may hold things of their own on the phones (an iPhone's
 	// helper waiting for its passcode).
@@ -763,10 +777,11 @@ func (g *Gateway) open(ctx context.Context, d *device, p driver.Provider) {
 	d.online = true
 	d.opened = true
 	d.offlineSince = time.Time{}
+	d.lastSeen = time.Time{}
 	d.moving = time.Time{}
 	d.workSent = false
 	g.noteWorkLocked(d)
-	info := d.info
+	info, over := d.info, d.over
 	leased := d.lease != nil
 	if d.lease != nil {
 		// A task that connected while the phone waited for a step has not
@@ -775,7 +790,7 @@ func (g *Gateway) open(ctx context.Context, d *device, p driver.Provider) {
 	}
 	g.wakeLocked(d)
 	g.mu.Unlock()
-	g.log.Info("device online", "device", d.id, "name", info.Name, "connection", d.over)
+	g.log.Info("device online", "device", d.id, "name", info.Name, "connection", over)
 	g.emit(Event{Kind: EventDevices, DeviceID: d.id})
 	if leased {
 		g.emit(Event{Kind: EventNeeds, DeviceID: d.id}) // a step it waited for is done (setupNeedLocked)
@@ -788,7 +803,8 @@ func (g *Gateway) open(ctx context.Context, d *device, p driver.Provider) {
 	if g.store != nil {
 		g.rec.do(func(ctx context.Context) error {
 			return g.store.SaveDevice(ctx, history.Device{ID: info.ID, Platform: string(info.Platform), Name: info.Name,
-				Model: info.Model, OSVersion: info.OSVersion, Backend: info.Backend, LastSeen: time.Now()})
+				Model: info.Model, OSVersion: info.OSVersion, Backend: info.Backend, LastSeen: time.Now(),
+				Connection: over, Virtual: info.Virtual})
 		})
 	}
 }
@@ -820,6 +836,7 @@ func (g *Gateway) setOffline(d *device, why string) {
 	d.dev = nil
 	d.online = false
 	d.offlineSince = time.Now()
+	g.seenNowLocked(d, d.offlineSince)
 	if why != "" {
 		d.offlineWhy = why
 	} else if d.over == "usb" && g.wifiOn && g.known[d.id] && time.Now().After(d.moving) {

@@ -709,6 +709,14 @@ func (a *app) checkAction(c *mg.Context, d gateway.DeviceView, ck driver.Check) 
 				}
 			})
 		}
+	case "adb_no_network":
+		// The computer's adb server cannot reach phones on the network
+		// that Pinky reaches (hostWords): Restart adb server…, as on an
+		// offline phone's page (adbserver.go).
+		if ck.ID == driver.CheckHost {
+			a.serverRestartButton(c, d, true)
+			a.serverRestartDialog(c, d)
+		}
 	}
 }
 

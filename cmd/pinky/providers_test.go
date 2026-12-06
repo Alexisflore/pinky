@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"testing"
 
@@ -108,6 +109,78 @@ func TestDeviceFilterKeepsPairing(t *testing.T) {
 	for _, id := range got {
 		if !want[id] {
 			t.Errorf("listed %q", id)
+		}
+	}
+}
+
+// TestDeviceFilterMayUse checks that under PINKY_DEVICES the provider says
+// which phones Pinky may use, also those paired through it since, so the
+// gateway gives the others it has records of no cards at start
+// (internal/gateway/seen.go).
+func TestDeviceFilterMayUse(t *testing.T) {
+	t.Setenv("PINKY_DEVICES", "usb-phone")
+	saved := providerFactories
+	t.Cleanup(func() { providerFactories = saved })
+	providerFactories = []func(*slog.Logger) (driver.Provider, error){
+		func(*slog.Logger) (driver.Provider, error) { return &pairingProvider{}, nil },
+	}
+	ps := realProviders(slog.New(slog.DiscardHandler))
+	u, ok := ps[0].(interface{ MayUse(id string) bool })
+	if !ok {
+		t.Fatalf("%T does not say which phones Pinky may use", ps[0])
+	}
+	if !u.MayUse("usb-phone") || u.MayUse("other-phone") || u.MayUse("qr-phone") {
+		t.Error("MayUse is not PINKY_DEVICES")
+	}
+	ctx := context.Background()
+	pg, err := ps[0].(driver.Pairer).StartPairing(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pg.Wait(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if !u.MayUse("qr-phone") {
+		t.Error("Pinky may not use the phone the person paired")
+	}
+}
+
+// restartingProvider is a pairingProvider that restarts its adb server
+// when the person asks (driver.ServerRestarter).
+type restartingProvider struct {
+	pairingProvider
+	restarts int
+}
+
+func (p *restartingProvider) RestartServer(context.Context) error {
+	p.restarts++
+	return nil
+}
+
+// TestDeviceFilterKeepsServerRestart checks that under PINKY_DEVICES the
+// person can still restart the adb server from a phone's page, where the
+// provider can, and that a provider that cannot says so.
+func TestDeviceFilterKeepsServerRestart(t *testing.T) {
+	t.Setenv("PINKY_DEVICES", "usb-phone")
+	saved := providerFactories
+	t.Cleanup(func() { providerFactories = saved })
+	under := &restartingProvider{}
+	providerFactories = []func(*slog.Logger) (driver.Provider, error){
+		func(*slog.Logger) (driver.Provider, error) { return under, nil },
+		func(*slog.Logger) (driver.Provider, error) { return &pairingProvider{}, nil },
+	}
+	ps := realProviders(slog.New(slog.DiscardHandler))
+	ctx := context.Background()
+	r, ok := ps[0].(driver.ServerRestarter)
+	if !ok {
+		t.Fatalf("%T hides driver.ServerRestarter", ps[0])
+	}
+	if err := r.RestartServer(ctx); err != nil || under.restarts != 1 {
+		t.Errorf("RestartServer = %v, restarts %d", err, under.restarts)
+	}
+	if r, ok := ps[1].(driver.ServerRestarter); ok {
+		if err := r.RestartServer(ctx); !errors.Is(err, driver.ErrUnsupported) {
+			t.Errorf("RestartServer of a provider that cannot = %v", err)
 		}
 	}
 }

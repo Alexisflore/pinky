@@ -2744,9 +2744,9 @@
       }
     }
   },
-  "checkHostADBNoNetwork": "The adb server on this computer can't reach phones on your network, though Pinky can, so phones on Wi-Fi can't connect. If another program started it, quit that program or run adb kill-server in Terminal: Pinky then starts its own. On a Mac, also check that Pinky is on under System Settings › Privacy & Security › Local Network.",
+  "checkHostADBNoNetwork": "The adb server on this computer can't reach phones on your network, though Pinky can, so phones on Wi-Fi can't connect. If another program started it, restart the adb server (Restart adb server… on an offline phone's page or in its checkup), quit that program, or run adb kill-server in Terminal: Pinky then starts its own. On a Mac, also check that Pinky is on under System Settings › Privacy & Security › Local Network.",
   "@checkHostADBNoNetwork": {
-    "description": "The checkup and Add phone › Android: the adb server that runs gets no route to phones on the network that Pinky itself reaches (on a Mac, it lost Local Network access), and Pinky could not restart it. adb kill-server is a command: keep it as it is. System Settings, Privacy & Security and Local Network are macOS's own names: use those of macOS in Simplified Chinese."
+    "description": "The checkup and Add phone › Android: the adb server that runs gets no route to phones on the network that Pinky itself reaches (on a Mac, it lost Local Network access), and Pinky did not restart it: another program started it and phones or other programs use it (Pinky restarts an idle one by itself), or one Pinky started cannot either. Restart adb server… is the button's name (phoneServerRestart) and checkup the Checkup's (phoneCheckup): use the same words. adb kill-server is a command: keep it as it is. System Settings, Privacy & Security and Local Network are macOS's own names: use those of macOS in Simplified Chinese."
   },
   "checkHostADBOld": "The adb server running on this computer is too old to pair phones over Wi-Fi. Quit the program that started it, such as an old Android SDK's tools, or update them: Pinky then starts its own.",
   "@checkHostADBOld": {
@@ -6004,6 +6004,10 @@
   "@gwStatusNotSeenOnWiFi": {
     "description": "A phone's status line: an iPhone or iPad unplugged a moment ago that this computer does not see on Wi-Fi."
   },
+  "gwStatusServerNoNetwork": "adb server can't reach the network",
+  "@gwStatusServerNoNetwork": {
+    "description": "A phone's status line: an Android phone on the network that Pinky reaches but this computer's adb server can't (on a Mac, the program that started the server may not use the local network); its page offers to restart the server. adb is Android's own tool name: keep it as it is. Shown only in other languages; in English the gateway's own words show."
+  },
   "gwStatusOffline": "Offline",
   "@gwStatusOffline": {
     "description": "A phone's status line in the sidebar and tiles: the phone is offline. Shown only in other languages; in English the gateway's own words show."
@@ -8256,6 +8260,16 @@
   "@phoneKindSimulator": {
     "description": "After iPhone or the iOS version in a phone's header and Settings › Phones, for an iOS Simulator, as USB is for a phone on a cable."
   },
+  "phoneLastConnected": "Last connected {when, date, ::MMMdjmm}. Pinky connects again by itself once it's back.",
+  "@phoneLastConnected": {
+    "description": "Under phoneOffline for a phone that is not connected now, when the system says nothing more: when Pinky last had it connected, also before Pinky last started. Before the Reconnect button.",
+    "placeholders": {
+      "when": {
+        "type": "DateTime",
+        "example": "Dec 4, 4:54 PM"
+      }
+    }
+  },
   "phoneLockedWiFiDetail": "Unlock it to use it with Pinky. Over Wi-Fi, Pinky connects to an iPhone or iPad only once it's unlocked, so it doesn't wake its screen.",
   "@phoneLockedWiFiDetail": {
     "description": "Under phoneLockedWiFiTitle."
@@ -8339,6 +8353,46 @@
   "phoneNotSeenOnWiFi": "This computer doesn't see {name} on Wi-Fi. It may be asleep (unlock it), on another Wi-Fi network, or on one that keeps devices apart, as guest networks and some routers do. A VPN on the computer or the phone can hide it too, and so can Pinky not being allowed on the local network (System Settings › Privacy & Security › Local Network). Plug it in to keep using it.",
   "@phoneNotSeenOnWiFi": {
     "description": "The Phone screen of an iPhone or iPad unplugged a moment ago that this computer does not see on Wi-Fi: neither the device service lists it nor does the network show it. {name} is the phone's name."
+  },
+  "phoneServerNoNetwork": "{name} is on the network, where Pinky reaches it, but the adb server on this computer can't, usually because the program that started the server isn't allowed on the local network. Restart the adb server, and Pinky starts its own. If it still can't reach the phone, check that Pinky is on under System Settings › Privacy & Security › Local Network.",
+  "@phoneServerNoNetwork": {
+    "description": "An offline phone's page, for an Android phone on the network that Pinky reaches but this computer's adb server can't (on a Mac, the program that started the server lacks Local Network access); the Restart adb server… button follows (phoneServerRestart). {name} is the phone's name. adb is Android's own tool name: keep it as it is. System Settings, Privacy & Security and Local Network are macOS's own names: use those of macOS in each language."
+  },
+  "phoneServerRestart": "Restart adb server…",
+  "@phoneServerRestart": {
+    "description": "The button on the page of an Android phone that this computer's adb server can't reach on the network, and in its checkup: restarts the adb server, after asking. adb is Android's own tool name: keep it as it is."
+  },
+  "phoneServerRestartTitle": "Restart the adb server?",
+  "@phoneServerRestartTitle": {
+    "description": "The dialog that asks before Pinky restarts the adb server (phoneServerRestart). adb is Android's own tool name: keep it as it is."
+  },
+  "phoneServerRestartMessage": "Pinky stops the adb server on this computer, whichever program started it, and starts its own. Every Android phone on it disconnects for a moment, also those on a USB cable, and tasks on them wait. Programs that use it, such as Android Studio or scrcpy, lose their connection.",
+  "@phoneServerRestartMessage": {
+    "description": "The message of the dialog that asks before Pinky restarts the adb server. Android Studio and scrcpy are names of programs: keep them as they are. adb is Android's own tool name: keep it as it is."
+  },
+  "phoneServerRestartConfirm": "Restart",
+  "@phoneServerRestartConfirm": {
+    "description": "The button of the dialog that restarts the adb server."
+  },
+  "phoneServerRestarted": "Restarted the adb server. Pinky is connecting {phone} again.",
+  "@phoneServerRestarted": {
+    "description": "A notice after Pinky restarted the adb server. phone is the name of the phone whose page asked for it. adb is Android's own tool name: keep it as it is.",
+    "placeholders": {
+      "phone": {
+        "type": "String",
+        "example": "Pixel 9"
+      }
+    }
+  },
+  "phoneServerRestartFailed": "Couldn't restart the adb server: {error}",
+  "@phoneServerRestartFailed": {
+    "description": "A notice when restarting the adb server failed. error is what went wrong, in English. adb is Android's own tool name: keep it as it is.",
+    "placeholders": {
+      "error": {
+        "type": "String",
+        "example": "adb kill-server: exit status 1"
+      }
+    }
   },
   "phoneOffline": "{phone} is offline",
   "@phoneOffline": {

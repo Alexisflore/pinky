@@ -148,11 +148,16 @@ func devicesJSON(w io.Writer, devs []gateway.DeviceView) error {
 
 // statusColumn is a phone's STATUS: its status line, then the driver's
 // detail when the phone is not online, unless the line already ends with
-// it (the gateway's "Offline · <detail>").
+// it (the gateway's "Offline · <detail>"), or, for an offline phone with
+// nothing more to say, when Pinky last had it connected, as its page in
+// the app says (gateway.DeviceView.LastSeen).
 func statusColumn(d gateway.DeviceView) string {
 	line := d.StatusLine
 	if d.Info.Detail != "" && d.Info.State != driver.StateOnline && !strings.HasSuffix(line, d.Info.Detail) {
 		line += " · " + d.Info.Detail
+	}
+	if line == "Offline" && !d.LastSeen.IsZero() {
+		line += " · last connected " + d.LastSeen.Local().Format("Jan 2 15:04")
 	}
 	return line
 }
