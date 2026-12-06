@@ -112,7 +112,8 @@ func (p *atPhone) follow(ctx context.Context, err error) (bool, error) {
 // phone that does not answer for assistivetouchd, does not hold it. Calls
 // that fail meanwhile are logged and do not end the wait, and the phone is
 // opened again when usbmuxd lists it under a new entry (atPhone.follow); a
-// wait that runs out says the last round's error, or <nil>.
+// wait that runs out says the last round's error, or <nil>. It logs
+// axauditd's pid from the process lists when it changes (atAxauditd).
 // PINKY_CONN ("wifi") opens it over that connection, as
 // TestDeviceCaptureWait. The session is its own, not testDevice's, so that
 // TestMain presses nothing afterwards: the tests press Home themselves,
@@ -133,6 +134,7 @@ func atDevice(t *testing.T, secs int, shown bool) (context.Context, *atPhone, ma
 		held   time.Time  // since when looks at it found neither the button nor the menu
 		err    error      // the last round's, nil when it read what it needed
 		logged string     // the error logged last
+		ax     = -1       // axauditd's pid logged last, 0 when it was not running
 	)
 	for until := time.Now().Add(wait); ; time.Sleep(2 * time.Second) {
 		pid, locked := 0, false
@@ -154,6 +156,12 @@ func atDevice(t *testing.T, secs int, shown bool) (context.Context, *atPhone, ma
 		for p, exe := range procs {
 			if strings.HasSuffix(exe, assistiveTouchExe) {
 				pid = int(p)
+			}
+		}
+		if procs != nil {
+			if p, line := atAxauditd(procs); p != ax {
+				ax = p
+				t.Log(line)
 			}
 		}
 		if opened {
@@ -183,6 +191,28 @@ func atDevice(t *testing.T, secs int, shown bool) (context.Context, *atPhone, ma
 			t.Fatalf("locked %v (%v), or assistivetouchd is not running or shows nothing: unlock the phone and turn AssistiveTouch on first", locked, err)
 		}
 	}
+}
+
+// axauditdExe ends the path of axauditd's executable, which serves
+// remoteAXService: /System/Library/PrivateFrameworks/AccessibilityAudit.framework/Support/axauditd
+// in the iOS 26.5 Simulator runtime.
+const axauditdExe = "/axauditd"
+
+// atAxauditd returns axauditd's pid in procs, a process list, or 0 when it
+// is not running, and a line on it for the log. Pinky that rested may leave
+// a remoteAXService session in axauditd that keeps SpringBoard busy until
+// axauditd ends (#283), slowing the reads the tests time, so their waits
+// log it. Open connects remoteAXService at once, in the background, so
+// axauditd runs by the first list after it; whether the next test finds it
+// under the same pid says whether it lived on after this one closed its
+// session.
+func atAxauditd(procs map[uint64]string) (int, string) {
+	for p, exe := range procs {
+		if strings.HasSuffix(exe, axauditdExe) {
+			return int(p), fmt.Sprintf("axauditd runs (process %d)", p)
+		}
+	}
+	return 0, "axauditd is not running"
 }
 
 // atLookState is what a look at assistivetouchd found.
