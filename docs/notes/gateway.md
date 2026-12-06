@@ -388,6 +388,7 @@ An independent review of the round three code (read-only, by a subagent) found t
 - 2026-11-11 (GitHub issue #78, pausing a phone, all additive): `driver.Pauser` and `driver.CaptureReporter`; `DeviceView.Paused` and `Streaming`; the MCP error `device_paused`; history schema 5 (`paused_devices`). See "Pausing a phone".
 - 2026-11-16 (network traffic, prototype, all additive): `internal/traffic` (`Proxy`, `Store`, `CA`, redaction); `internal/gateway/capture.go` (the proxy per task and the setup listener with the PAC file and the certificate whenever the switch is on, `TrafficSetup`, `SetTrafficRoute`, `SetTrafficBlocklist`, `Options.TrafficPort`, `TrafficSetupPort`, `TrafficCA`, `TrafficKeys`, `TrafficTransport`, `TrafficInterfaces`, `TrafficTailnet`, `TrafficDial`); `SetTraffic`, `Traffic` and `Session.Traffic` with `TrafficRequest`; `driver.NetAddresser` and `driver.ProxyRouter` (Android: `ip addr`, `adb reverse`, `settings put global http_proxy`; iPhone: usbmuxd's network addresses); `adb.Reverse` and `RemoveReverse`; the rule `Network traffic`; history schema 7 (`traffic_devices` with `route`, `traffic_routes` for restoring a phone's proxy after a crash, and `traffic_blocklist`); the MCP tool `phone_traffic` (21 tools). See [traffic-capture.md](traffic-capture.md).
 - 2026-12-06 (phones Pinky has seen, after a restart, all additive): `DeviceView.LastSeen`; history schema 10 (`devices.connection`, `devices.virtual`, `Store.SeenDevicesAt`). The gateway's `limitedProvider` (`MayUse`) is its own interface, not in `driver.go`. See "Phones Pinky has seen, after a restart".
+- 2026-12-06 (an adb server that cannot reach the network, all additive): `driver.SetupServerNoNetwork` and the optional provider interface `driver.ServerRestarter` (`RestartServer(ctx) error`) in `driver.go`. `Gateway.RestartServer` is outside `gateway.API`, and `api.go` is unchanged. See "Restarting the adb server from a phone's page".
 - Round three: `Options.Unlock` became `Options.PIN` (nothing outside the gateway set it); `Result` gained `Folder` and `Files`; streams may implement an optional `RequestKeyFrame()` (gateway-side interface, not in `driver.go`).
 
 ## Tests
@@ -492,6 +493,24 @@ Tests:
 - `ui/seen_test.go`: the page and the sidebar on the real gateway, in each language.
 
 Each test failed with its fix taken out.
+
+## Restarting the adb server from a phone's page (2026-12-06)
+
+The Android driver lists a phone on the network that Pinky reaches but the computer's adb server does not as offline with `driver.SetupServerNoNetwork`, and a Detail that says whose server it is and what to do ([android.md](android.md#restarting-another-programs-adb-server-2026-12-06)). On a Mac, the program that started the server may lack Local Network access. Pinky restarts such a server by itself only while no phone and no other program uses it; otherwise the person may, from the phone's page or its checkup ([client.md](client.md#an-adb-server-that-cant-reach-the-network-2026-12-06)).
+
+- **Status line.** `statusLocked` gives such a phone `DeviceOffline` with "adb server can't reach the network" instead of "Offline · <Detail>", when no lease holds it. One a task waits for keeps "Offline · reconnecting for <task>". `internal/gwtext` translates the line (`GwStatusServerNoNetwork`).
+- **Agents.** `offlineHelp` adds the driver's Detail to what an agent reads about such a phone: the `device_offline` message of a call on it (`offlineMessageLocked`), and `NoPhoneMessage`, where it follows "Phones it knows: Pixel 9 (adb server can't reach the network)." and comes before "Ask the person to connect one.". Help that several phones share is said once. An iPhone not seen on Wi-Fi gets its help the same way (`notSeenHelp`).
+- **The restart.** `Gateway.RestartServer(ctx, deviceID)` (`serverrestart.go`) is outside `gateway.API`: the client's `serverRestarter` (`ui/adbserver.go`), which the fake API has too.
+  - It passes the person's restart on to the phone's provider, when that implements `driver.ServerRestarter`. Otherwise it returns `driver.ErrUnsupported`, and for a phone it does not know, `ErrUnknownDevice`.
+  - It logs the restart, and has discovery run at once (`discoverSoon`), so the phones come back without waiting for the next pass.
+  - Every phone on the server disconnects for a moment, also those on a cable, and a task on one waits as for any short disconnection. Programs that use the server lose their connection.
+
+Tests:
+- `internal/gateway/serverrestart_test.go`, `TestRestartServer`: the status line; a restart brings the phone back at once (discovery runs once an hour there); a restart that fails says why and leaves the phone as it was; a provider without a restart says so.
+- `internal/gateway/checkup_test.go`, `TestOfflineSaysWhy` ("the adb server cut off"): what agents read.
+- `cmd/pinky`: `TestDeviceFilterKeepsServerRestart`, the restart under `PINKY_DEVICES`.
+
+Each test failed with its fix taken out: the status line, the Detail in agents' messages, the help in the no-phone message, `discoverSoon`, and the restart under `PINKY_DEVICES`.
 
 ## Phones over Wi-Fi (2026-11-08)
 

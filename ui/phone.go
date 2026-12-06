@@ -143,9 +143,12 @@ func (a *app) phoneCenter(c *mg.Context, d gateway.DeviceView) {
 			if a.canStartVirtual(d) {
 				a.startVirtualButton(c, d)
 			}
-			// Reconnect and Checkup side by side, then Remove, quieter.
+			// Reconnect and Checkup side by side, then Remove, quieter;
+			// Restart adb server… instead of Reconnect for a phone the adb
+			// server cannot reach (adbserver.go).
 			mg.Row(c).Gap(sp2).Margin(sp1, 0, 0, 0).Children(func() {
-				if !a.canStartVirtual(d) && button(c, locales.PhoneReconnect(), btnOpt{kind: btnPrimary}).Label(locales.PhoneReconnect()).Clicked() {
+				restart := serverCutOff(d) && a.serverRestartButton(c, d, false)
+				if !restart && !a.canStartVirtual(d) && button(c, locales.PhoneReconnect(), btnOpt{kind: btnPrimary}).Label(locales.PhoneReconnect()).Clicked() {
 					a.page = pageAddPhone
 					a.add.reset(a)
 					if d.Info.Virtual && a.launcher() != nil {
@@ -156,6 +159,7 @@ func (a *app) phoneCenter(c *mg.Context, d gateway.DeviceView) {
 					a.openCheckup(d)
 				}
 			})
+			a.serverRestartDialog(c, d)
 			a.removeLink(c, d)
 		})
 		return

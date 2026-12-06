@@ -152,6 +152,13 @@ const (
 	// network now (Pinky connects again by itself).
 	SetupNetworkOff  = "network_off"
 	SetupNetworkAway = "network_away"
+	// SetupServerNoNetwork: an Android phone on the network that the
+	// computer's adb server cannot reach, though Pinky reaches the phone: on
+	// a Mac, a server without Local Network access, as one another program
+	// started (and uses, else Pinky restarts it by itself). Restarting the
+	// server (ServerRestarter) brings the phone back; Detail says whose
+	// server it is and what else to check.
+	SetupServerNoNetwork = "server_no_network"
 	// SetupConfirmWiFi: the phone is reachable only over Wi-Fi and Pinky
 	// has not used it, so it may not be the person's (a family member's
 	// iPad once paired with this computer): the person says whether it is
@@ -1600,6 +1607,18 @@ type DeviceServiceRestarter interface {
 	// system's request for an administrator's password. It returns
 	// ErrCanceled when the person declines.
 	RestartDeviceService(ctx context.Context, reason string) error
+}
+
+// ServerRestarter is a Provider whose phones go through a server on the
+// computer that the person can have it restart when the server cannot
+// reach the phones on the network (SetupServerNoNetwork): Android's adb
+// server. Every phone on that server, also on a cable, and every other
+// program using it (Android Studio, scrcpy) disconnects.
+type ServerRestarter interface {
+	// RestartServer stops the server, whoever started it, and starts the
+	// provider's own. It returns ErrUnsupported when the server is not one
+	// the provider can start, as one on another computer.
+	RestartServer(ctx context.Context) error
 }
 
 // QuietDeviceServiceRestarter is a DeviceServiceRestarter that the person

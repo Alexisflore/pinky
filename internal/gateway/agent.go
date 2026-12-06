@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -604,24 +605,45 @@ const notSeenHelp = "Not seen on Wi-Fi: the phone may be asleep (unlock it), on 
 	"A VPN on the computer or the phone can hide it too, and so can Pinky not being allowed on the local network " +
 	"(System Settings › Privacy & Security › Local Network). Plugging it in works on any network."
 
+// offlineHelp is what an agent can tell the person about an offline phone,
+// as the Phone screen explains it, by why its driver lists it offline; ""
+// when its status line says enough.
+func offlineHelp(info driver.Info) string {
+	switch info.Setup {
+	case driver.SetupNotOnWiFi:
+		return notSeenHelp
+	case driver.SetupServerNoNetwork:
+		// The driver says whose adb server it is and what to do
+		// (internal/driver/android/offnet.go).
+		if info.Detail != "" {
+			return strings.TrimSuffix(info.Detail, ".") + "."
+		}
+	}
+	return ""
+}
+
 // NoPhoneMessage tells an agent that no phone is online, with the phones
-// of devs that are offline and what their status lines say.
+// of devs that are offline, what their status lines say and what to do
+// about them (offlineHelp).
 func NoPhoneMessage(devs []DeviceView) string {
-	msg, help := "No phone is connected to Pinky.", ""
-	var known []string
+	msg := "No phone is connected to Pinky."
+	var known, help []string
 	for _, d := range devs {
 		if d.Status != DeviceOffline && d.Status != DeviceConnecting {
 			continue // one found on Wi-Fi, which may not be the person's
 		}
 		known = append(known, fmt.Sprintf("%s (%s)", cmp.Or(d.Info.Name, d.Info.ID), d.StatusLine))
-		if d.Info.Setup == driver.SetupNotOnWiFi {
-			help = " " + notSeenHelp
+		if h := offlineHelp(d.Info); h != "" && !slices.Contains(help, h) {
+			help = append(help, h)
 		}
 	}
 	if len(known) > 0 {
 		msg += " Phones it knows: " + strings.Join(known, ", ") + "."
 	}
-	return msg + help + " Ask the person to connect one."
+	for _, h := range help {
+		msg += " " + h
+	}
+	return msg + " Ask the person to connect one."
 }
 
 // offlineMessageLocked tells an agent that d is offline, and why when its
@@ -632,8 +654,8 @@ func (g *Gateway) offlineMessageLocked(d *device) string {
 		msg += " (" + strings.TrimSuffix(strings.TrimPrefix(line, "Offline · "), ".") + ")"
 	}
 	msg += "."
-	if d.info.Setup == driver.SetupNotOnWiFi {
-		msg += " " + notSeenHelp
+	if h := offlineHelp(d.info); h != "" {
+		msg += " " + h
 	}
 	return msg
 }

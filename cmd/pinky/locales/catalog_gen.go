@@ -7772,10 +7772,13 @@ func (msgs Messages) CheckHelperUntil(when time.Time) string {
 //
 // The checkup and Add phone › Android: the adb server that runs gets no
 // route to phones on the network that Pinky itself reaches (on a Mac, it
-// lost Local Network access), and Pinky could not restart it. adb
-// kill-server is a command: keep it as it is. System Settings, Privacy &
-// Security and Local Network are macOS's own names: use those of macOS in
-// Simplified Chinese.
+// lost Local Network access), and Pinky did not restart it: another program
+// started it and phones or other programs use it (Pinky restarts an idle
+// one by itself), or one Pinky started cannot either. Restart adb server…
+// is the button's name (phoneServerRestart) and checkup the Checkup's
+// (phoneCheckup): use the same words. adb kill-server is a command: keep it
+// as it is. System Settings, Privacy & Security and Local Network are
+// macOS's own names: use those of macOS in Simplified Chinese.
 func CheckHostADBNoNetwork() string { return In(i18n.Locale()).CheckHostADBNoNetwork() }
 
 // CheckHostADBNoNetwork says "The adb server on this computer can't reach phones on your network, though Pinky can, so phones on Wi-Fi can't connec…"
@@ -7783,10 +7786,13 @@ func CheckHostADBNoNetwork() string { return In(i18n.Locale()).CheckHostADBNoNet
 //
 // The checkup and Add phone › Android: the adb server that runs gets no
 // route to phones on the network that Pinky itself reaches (on a Mac, it
-// lost Local Network access), and Pinky could not restart it. adb
-// kill-server is a command: keep it as it is. System Settings, Privacy &
-// Security and Local Network are macOS's own names: use those of macOS in
-// Simplified Chinese.
+// lost Local Network access), and Pinky did not restart it: another program
+// started it and phones or other programs use it (Pinky restarts an idle
+// one by itself), or one Pinky started cannot either. Restart adb server…
+// is the button's name (phoneServerRestart) and checkup the Checkup's
+// (phoneCheckup): use the same words. adb kill-server is a command: keep it
+// as it is. System Settings, Privacy & Security and Local Network are
+// macOS's own names: use those of macOS in Simplified Chinese.
 func (msgs Messages) CheckHostADBNoNetwork() string {
 	return Catalog.Format(msgs.locale, "checkHostADBNoNetwork", nil)
 }
@@ -16527,6 +16533,28 @@ func (msgs Messages) GwStatusNotSeenOnWiFi() string {
 	return Catalog.Format(msgs.locale, "gwStatusNotSeenOnWiFi", nil)
 }
 
+// GwStatusServerNoNetwork says "adb server can't reach the network"
+// in the language the app shows.
+//
+// A phone's status line: an Android phone on the network that Pinky reaches
+// but this computer's adb server can't (on a Mac, the program that started
+// the server may not use the local network); its page offers to restart the
+// server. adb is Android's own tool name: keep it as it is. Shown only in
+// other languages; in English the gateway's own words show.
+func GwStatusServerNoNetwork() string { return In(i18n.Locale()).GwStatusServerNoNetwork() }
+
+// GwStatusServerNoNetwork says "adb server can't reach the network"
+// in the language of msgs.
+//
+// A phone's status line: an Android phone on the network that Pinky reaches
+// but this computer's adb server can't (on a Mac, the program that started
+// the server may not use the local network); its page offers to restart the
+// server. adb is Android's own tool name: keep it as it is. Shown only in
+// other languages; in English the gateway's own words show.
+func (msgs Messages) GwStatusServerNoNetwork() string {
+	return Catalog.Format(msgs.locale, "gwStatusServerNoNetwork", nil)
+}
+
 // GwStatusOffline says "Offline"
 // in the language the app shows.
 //
@@ -22119,6 +22147,134 @@ func PhoneNotSeenOnWiFi(name string) string { return In(i18n.Locale()).PhoneNotS
 // does the network show it. {name} is the phone's name.
 func (msgs Messages) PhoneNotSeenOnWiFi(name string) string {
 	return Catalog.Format(msgs.locale, "phoneNotSeenOnWiFi", map[string]any{"name": name})
+}
+
+// PhoneServerNoNetwork says "{name} is on the network, where Pinky reaches it, but the adb server on this computer can't, usually because the prog…"
+// in the language the app shows.
+//
+// An offline phone's page, for an Android phone on the network that Pinky
+// reaches but this computer's adb server can't (on a Mac, the program that
+// started the server lacks Local Network access); the Restart adb server…
+// button follows (phoneServerRestart). {name} is the phone's name. adb is
+// Android's own tool name: keep it as it is. System Settings, Privacy &
+// Security and Local Network are macOS's own names: use those of macOS in
+// each language.
+func PhoneServerNoNetwork(name string) string { return In(i18n.Locale()).PhoneServerNoNetwork(name) }
+
+// PhoneServerNoNetwork says "{name} is on the network, where Pinky reaches it, but the adb server on this computer can't, usually because the prog…"
+// in the language of msgs.
+//
+// An offline phone's page, for an Android phone on the network that Pinky
+// reaches but this computer's adb server can't (on a Mac, the program that
+// started the server lacks Local Network access); the Restart adb server…
+// button follows (phoneServerRestart). {name} is the phone's name. adb is
+// Android's own tool name: keep it as it is. System Settings, Privacy &
+// Security and Local Network are macOS's own names: use those of macOS in
+// each language.
+func (msgs Messages) PhoneServerNoNetwork(name string) string {
+	return Catalog.Format(msgs.locale, "phoneServerNoNetwork", map[string]any{"name": name})
+}
+
+// PhoneServerRestart says "Restart adb server…"
+// in the language the app shows.
+//
+// The button on the page of an Android phone that this computer's adb
+// server can't reach on the network, and in its checkup: restarts the adb
+// server, after asking. adb is Android's own tool name: keep it as it is.
+func PhoneServerRestart() string { return In(i18n.Locale()).PhoneServerRestart() }
+
+// PhoneServerRestart says "Restart adb server…"
+// in the language of msgs.
+//
+// The button on the page of an Android phone that this computer's adb
+// server can't reach on the network, and in its checkup: restarts the adb
+// server, after asking. adb is Android's own tool name: keep it as it is.
+func (msgs Messages) PhoneServerRestart() string {
+	return Catalog.Format(msgs.locale, "phoneServerRestart", nil)
+}
+
+// PhoneServerRestartTitle says "Restart the adb server?"
+// in the language the app shows.
+//
+// The dialog that asks before Pinky restarts the adb server
+// (phoneServerRestart). adb is Android's own tool name: keep it as it is.
+func PhoneServerRestartTitle() string { return In(i18n.Locale()).PhoneServerRestartTitle() }
+
+// PhoneServerRestartTitle says "Restart the adb server?"
+// in the language of msgs.
+//
+// The dialog that asks before Pinky restarts the adb server
+// (phoneServerRestart). adb is Android's own tool name: keep it as it is.
+func (msgs Messages) PhoneServerRestartTitle() string {
+	return Catalog.Format(msgs.locale, "phoneServerRestartTitle", nil)
+}
+
+// PhoneServerRestartMessage says "Pinky stops the adb server on this computer, whichever program started it, and starts its own. Every Android phone on…"
+// in the language the app shows.
+//
+// The message of the dialog that asks before Pinky restarts the adb server.
+// Android Studio and scrcpy are names of programs: keep them as they are.
+// adb is Android's own tool name: keep it as it is.
+func PhoneServerRestartMessage() string { return In(i18n.Locale()).PhoneServerRestartMessage() }
+
+// PhoneServerRestartMessage says "Pinky stops the adb server on this computer, whichever program started it, and starts its own. Every Android phone on…"
+// in the language of msgs.
+//
+// The message of the dialog that asks before Pinky restarts the adb server.
+// Android Studio and scrcpy are names of programs: keep them as they are.
+// adb is Android's own tool name: keep it as it is.
+func (msgs Messages) PhoneServerRestartMessage() string {
+	return Catalog.Format(msgs.locale, "phoneServerRestartMessage", nil)
+}
+
+// PhoneServerRestartConfirm says "Restart"
+// in the language the app shows.
+//
+// The button of the dialog that restarts the adb server.
+func PhoneServerRestartConfirm() string { return In(i18n.Locale()).PhoneServerRestartConfirm() }
+
+// PhoneServerRestartConfirm says "Restart"
+// in the language of msgs.
+//
+// The button of the dialog that restarts the adb server.
+func (msgs Messages) PhoneServerRestartConfirm() string {
+	return Catalog.Format(msgs.locale, "phoneServerRestartConfirm", nil)
+}
+
+// PhoneServerRestarted says "Restarted the adb server. Pinky is connecting {phone} again."
+// in the language the app shows.
+//
+// A notice after Pinky restarted the adb server. phone is the name of the
+// phone whose page asked for it. adb is Android's own tool name: keep it as
+// it is.
+func PhoneServerRestarted(phone string) string { return In(i18n.Locale()).PhoneServerRestarted(phone) }
+
+// PhoneServerRestarted says "Restarted the adb server. Pinky is connecting {phone} again."
+// in the language of msgs.
+//
+// A notice after Pinky restarted the adb server. phone is the name of the
+// phone whose page asked for it. adb is Android's own tool name: keep it as
+// it is.
+func (msgs Messages) PhoneServerRestarted(phone string) string {
+	return Catalog.Format(msgs.locale, "phoneServerRestarted", map[string]any{"phone": phone})
+}
+
+// PhoneServerRestartFailed says "Couldn't restart the adb server: {error}"
+// in the language the app shows.
+//
+// A notice when restarting the adb server failed. error is what went wrong,
+// in English. adb is Android's own tool name: keep it as it is.
+func PhoneServerRestartFailed(error string) string {
+	return In(i18n.Locale()).PhoneServerRestartFailed(error)
+}
+
+// PhoneServerRestartFailed says "Couldn't restart the adb server: {error}"
+// in the language of msgs.
+//
+// A notice when restarting the adb server failed. error is what went wrong,
+// in English. adb is Android's own tool name: keep it as it is.
+func (msgs Messages) PhoneServerRestartFailed(error string) string {
+	return Catalog.Format(msgs.locale, "phoneServerRestartFailed", map[string]any{"error": error})
 }
 
 // PhoneOffline says "{phone} is offline"

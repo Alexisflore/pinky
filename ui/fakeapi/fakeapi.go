@@ -142,6 +142,11 @@ type API struct {
 	fileProblems []gateway.FileProblem
 	removals     []Removal // RemoveDevice calls (remove.go)
 
+	// srvRestarts are the phones RestartServer was called for, which
+	// fails with srvErr (adbserver.go).
+	srvRestarts []string
+	srvErr      error
+
 	iosHost    driver.HostCheck // what the computer lacks for iPhones (iphone.go)
 	wifiOff    bool             // iPhones over Wi-Fi turned off (wifi.go)
 	restarts   []string         // RestartDeviceService reasons (wifi.go)
@@ -461,6 +466,8 @@ func (a *API) deviceView(d *device) gateway.DeviceView {
 		v.Info.State = driver.StateOffline
 	case d.info.Setup == driver.SetupUnlock && d.info.State == driver.StateNeedsSetup && d.info.Connection == "wifi" && !running:
 		v.Status, v.StatusLine = gateway.DeviceOffline, "Locked on Wi-Fi"
+	case d.info.Setup == driver.SetupServerNoNetwork && d.info.State == driver.StateOffline && !running:
+		v.Status, v.StatusLine = gateway.DeviceOffline, "adb server can't reach the network"
 	case d.info.State == driver.StateOffline:
 		v.Status, v.StatusLine = gateway.DeviceOffline, "Offline"
 	case d.info.Setup == driver.SetupConfirmWiFi && d.info.State == driver.StateNeedsSetup:

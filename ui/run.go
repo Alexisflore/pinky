@@ -457,6 +457,7 @@ type app struct {
 	more     map[string]bool // the More phone controls popover, per device
 	rm       removeState     // the Remove this phone dialog (removephone.go)
 	found    foundState      // phones found on Wi-Fi: Use and Ignore on their way (wifi.go)
+	srv      serverState     // the restart of the adb server (adbserver.go)
 	toasts   []string
 
 	// control is the banner above each phone's mirror as it shows, which
