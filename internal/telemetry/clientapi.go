@@ -14,7 +14,8 @@ import (
 // Gateway is the gateway as the desktop client uses it, counting what the
 // person does there: how they answer approvals, unlocking from the
 // computer, taking over, pairing, installing and reinstalling the companion
-// app, background displays, agent scopes and exports. It embeds the
+// app, and the client's own updates of it, background displays, agent
+// scopes and exports. It embeds the
 // gateway, so the client finds each of the gateway's methods as before,
 // with the same signature (TestGatewayKeepsMethods).
 type Gateway struct {
@@ -162,6 +163,36 @@ func replaceResult(res driver.CompanionReplace, err error) string {
 	return "companion.replace.in_place"
 }
 
+// UpdateCompanion counts the client's automatic updates of the Android
+// companion app (Settings › Advanced › Update automatically) by what they
+// did (updateResult).
+func (g *Gateway) UpdateCompanion(ctx context.Context, deviceID string) (driver.CompanionUpdate, error) {
+	res, err := g.Gateway.UpdateCompanion(ctx, deviceID)
+	if k := updateResult(res, err); k != "" {
+		g.c.Count(k)
+	}
+	return res, err
+}
+
+// updateResult names what an automatic update of the companion app did, for
+// counting: it updated the app in place, or it did not, by the error's
+// kind, such as needs_person where the phone would ask its owner, so the
+// update waits for their Update, or needs_replace and newer_elsewhere for a
+// build signed with another key. One that found the app up to date did
+// nothing and names nothing: the client may try again at once after such
+// an update, as it waits hours only after a failure, so counting it could
+// count checks rather than updates. Neither the versions nor the error's
+// message are kept.
+func updateResult(res driver.CompanionUpdate, err error) string {
+	switch {
+	case res.Updated:
+		return "companion.updated"
+	case err != nil:
+		return Key("companion", "update", errorName(err))
+	}
+	return ""
+}
+
 // SetBackground counts turning background displays on and off.
 func (g *Gateway) SetBackground(deviceID string, on bool) error {
 	err := g.Gateway.SetBackground(deviceID, on)
@@ -255,6 +286,14 @@ func errorName(err error) string {
 		return "newer_elsewhere"
 	case errors.Is(err, driver.ErrNeedsReplace):
 		return "needs_replace"
+	// An automatic update of the companion app that did not run, as the
+	// phone would ask its owner (Google Play Protect checks adb installs on
+	// most phones with Google Play) or an agent held the phone, counts apart
+	// from one that failed.
+	case errors.Is(err, driver.ErrNeedsPerson):
+		return "needs_person"
+	case errors.Is(err, gateway.ErrPhoneInUse):
+		return "in_use"
 	}
 	if strings.Contains(strings.ToLower(err.Error()), "timeout") {
 		return "timeout"
