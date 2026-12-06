@@ -397,17 +397,19 @@ func (d *Device) Locked(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, wrapErr(err)
 	}
-	if showing, ok := parseKeyguard(string(out)); ok {
-		return showing, nil
-	}
-	// Some builds keep the flag only in the full window dump.
-	out, err = d.client.Shell(ctx, d.info.ID, `dumpsys window | grep -E 'isKeyguardShowing=|mShowingLockscreen=|isStatusBarKeyguard='`)
-	if err != nil {
-		return false, wrapErr(err)
-	}
 	showing, ok := parseKeyguard(string(out))
 	if !ok {
-		return false, errors.New("android: cannot tell whether the phone is locked")
+		// Some builds keep the flag only in the full window dump.
+		out, err = d.client.Shell(ctx, d.info.ID, `dumpsys window | grep -E 'isKeyguardShowing=|mShowingLockscreen=|isStatusBarKeyguard='`)
+		if err != nil {
+			return false, wrapErr(err)
+		}
+		if showing, ok = parseKeyguard(string(out)); !ok {
+			return false, errors.New("android: cannot tell whether the phone is locked")
+		}
+	}
+	if !showing {
+		d.companionSeenUnlocked()
 	}
 	return showing, nil
 }

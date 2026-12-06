@@ -80,6 +80,10 @@ type device struct {
 	// agent works on the phone. workSent: dev was told at all.
 	working, workSent bool
 	locked            bool
+	// firstUnlock is set while the phone, as an unlock window last found,
+	// has not been unlocked since it started: that unlock is the person's,
+	// so the unlock card shows although a window is open (unlockwindow.go).
+	firstUnlock bool
 	// screenOff is set while an idle phone that someone watches has its
 	// own screen off without a lock screen (wake.go).
 	screenOff bool

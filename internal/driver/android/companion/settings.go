@@ -50,12 +50,34 @@ func notUnlocked() error {
 	return &driver.CompanionStartError{Reason: driver.CompanionStartNotUnlocked, Detail: notUnlockedDetail}
 }
 
+// UserStateCmd prints the state of user 0, which Android keeps
+// RUNNING_LOCKED (Direct Boot) from the phone's start until its first
+// unlock.
+const UserStateCmd = "am get-started-user-state 0"
+
+// BootLocked reports whether out, what UserStateCmd prints, says that user 0
+// has not been unlocked since the phone started. Android prints
+// "[UserState: id=0, state=RUNNING_LOCKED, lastState=BOOTING, ...]", and
+// lastState still names RUNNING_LOCKED while the phone unlocks
+// (RUNNING_UNLOCKING), so only the word after "state=" counts. Output
+// without one counts as locked when it names RUNNING_LOCKED, and anything
+// else, such as "User is not started: 0", as unlocked.
+func BootLocked(out string) bool {
+	i := strings.Index(out, "state=")
+	if i < 0 {
+		return strings.Contains(out, "RUNNING_LOCKED")
+	}
+	s := out[i+len("state="):]
+	s = s[:len(s)-len(strings.TrimLeft(s, "ABCDEFGHIJKLMNOPQRSTUVWXYZ_"))]
+	return s == "BOOTING" || s == "RUNNING_LOCKED"
+}
+
 // userLocked reports whether user 0 has not been unlocked since the phone
-// started (Direct Boot, RUNNING_LOCKED). When the command fails or is
-// absent on a ROM, it returns false so Enable proceeds as before.
+// started (Direct Boot, BootLocked). When the command fails or is absent on
+// a ROM, it returns false so Enable proceeds as before.
 func (c *Client) userLocked(ctx context.Context) bool {
-	out, err := c.run.Shell(ctx, "am get-started-user-state 0")
-	return err == nil && strings.Contains(out, "RUNNING_LOCKED")
+	out, err := c.run.Shell(ctx, UserStateCmd)
+	return err == nil && BootLocked(out)
 }
 
 // Enable turns the companion's accessibility service on for a task and

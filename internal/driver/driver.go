@@ -505,6 +505,18 @@ type LockReporter interface {
 	Locked(ctx context.Context) (bool, error)
 }
 
+// BootUnlockReporter is a Device that can tell whether the phone has been
+// unlocked since it last started. An Android phone keeps apps and the
+// person's data locked until that first unlock (Direct Boot), and unlocking
+// without asking leaves it to the person (gateway's unlockwindow.go).
+// iPhones need none: one that just restarted is not ready for Pinky until
+// it has been unlocked on it (its developer disk image mounts only then).
+type BootUnlockReporter interface {
+	// UnlockedSinceBoot reports whether the phone has been unlocked since
+	// it last started, or an error when it cannot tell.
+	UnlockedSinceBoot(ctx context.Context) (bool, error)
+}
+
 // TextReader is a Device that can read text from the screen's pixels (OCR)
 // on this computer when ObserveOptions asks it to, also on screens where
 // it has not done so yet. The gateway then checks a tap on a spot the tree

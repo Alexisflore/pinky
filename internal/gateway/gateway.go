@@ -1029,8 +1029,10 @@ func (g *Gateway) setLockedLocked(d *device, locked bool) {
 	d.lockSeq++
 	if !locked {
 		// Whoever unlocked it, the unlock card no longer says the phone
-		// did not take the PIN (unlockwindow.go).
+		// did not take the PIN, and the phone has been unlocked since it
+		// started (unlockwindow.go).
 		delete(g.pinRefused, d.id)
+		d.firstUnlock = false
 	}
 	if d.locked == locked {
 		g.mu.Unlock()

@@ -638,7 +638,19 @@ func (d *Device) markUnlocked() {
 	d.companionRetryIfNotUnlocked()
 }
 
+// UnlockedSinceBoot implements driver.BootUnlockReporter from the state of
+// user 0, which Android keeps RUNNING_LOCKED (Direct Boot) until the first
+// unlock after the phone starts.
+func (d *Device) UnlockedSinceBoot(ctx context.Context) (bool, error) {
+	out, err := d.client.Shell(ctx, d.info.ID, companion.UserStateCmd)
+	if err != nil {
+		return false, wrapErr(err)
+	}
+	return !companion.BootLocked(string(out)), nil
+}
+
 var (
-	_ driver.Waker    = (*Device)(nil)
-	_ driver.Unlocker = (*Device)(nil)
+	_ driver.Waker              = (*Device)(nil)
+	_ driver.Unlocker           = (*Device)(nil)
+	_ driver.BootUnlockReporter = (*Device)(nil)
 )

@@ -338,6 +338,48 @@ func TestEnableBeforeFirstUnlock(t *testing.T) {
 	}
 }
 
+// While the phone unlocks (RUNNING_UNLOCKING), lastState still names
+// RUNNING_LOCKED: the first unlock has happened, and Enable goes ahead.
+func TestEnableWhileUnlocking(t *testing.T) {
+	p := newFakePhone(t)
+	p.settings[settingKey] = mika
+	p.userUnlocking = true
+	c := New(p)
+	t.Cleanup(func() { c.Close() })
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := c.Enable(ctx); err != nil {
+		t.Fatalf("Enable while unlocking: %v", err)
+	}
+	if err := c.Disable(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestBootLocked(t *testing.T) {
+	cases := []struct {
+		out  string
+		want bool
+	}{
+		{"[UserState: id=0, state=RUNNING_LOCKED, lastState=BOOTING, switching=false]\n", true},
+		{"[UserState: id=0, state=BOOTING, lastState=BOOTING, switching=false]\n", true},
+		// Unlocking: the PIN went in, and lastState still names the lock.
+		{"[UserState: id=0, state=RUNNING_UNLOCKING, lastState=RUNNING_LOCKED, switching=false]\n", false},
+		{"[UserState: id=0, state=RUNNING_UNLOCKED, lastState=RUNNING_UNLOCKING, switching=false]\n", false},
+		{"[UserState: id=0, state=RUNNING_UNLOCKED, lastState=RUNNING_UNLOCKING, switching=false, tokenProvided=false]\n", false},
+		// Without "state=", the word alone counts.
+		{"RUNNING_LOCKED\n", true},
+		{"RUNNING_UNLOCKED\n", false},
+		{"User is not started: 0\n", false},
+		{"", false},
+	}
+	for _, c := range cases {
+		if got := BootLocked(c.out); got != c.want {
+			t.Errorf("BootLocked(%q) = %v, want %v", c.out, got, c.want)
+		}
+	}
+}
+
 func TestTurnOnBeforeFirstUnlock(t *testing.T) {
 	p := newFakePhone(t)
 	p.settings[settingKey] = mika

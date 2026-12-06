@@ -967,6 +967,7 @@
   "gwStepSavedScreenshot": "保存了截图“{path}”",
   "gwStepUnlockWindowFailed": "免确认解锁失败。免确认解锁已结束",
   "gwStepUnlockWindowNoPad": "免确认解锁失败：Pinky 无法进入密码输入界面，没有输入任何内容。免确认解锁已结束",
+  "gwStepUnlockWindowRestarted": "没有免确认解锁：手机重启后还没有解锁过，重启后的第一次解锁由你来完成",
   "gwStepUnlockWindowWrongPIN": "免确认解锁失败：手机没有接受保存的 PIN 码。免确认解锁已结束",
   "gwStepUnlocked": "已从电脑解锁",
   "gwStepUnlockedWindow": "免确认解锁（到 {time}）",

@@ -44,6 +44,12 @@ type extraDev struct {
 	devErr    error                     // DevBuild fails with it
 	devAsked  []string                  // DevBuild: the app ids asked about
 
+	// bootLocked is set while the phone has not been unlocked since it
+	// started (UnlockedSinceBoot); bootErr, when set, is UnlockedSinceBoot's
+	// error instead.
+	bootLocked bool
+	bootErr    error
+
 	conn atomic.Value // string: Info's Connection, when set
 }
 
@@ -92,12 +98,36 @@ func (x *extraDev) Unlock(_ context.Context, pin string) error {
 	x.mu.Lock()
 	x.entered = append(x.entered, pin)
 	ok := pin == x.pin
+	if ok {
+		x.bootLocked = false
+	}
 	x.mu.Unlock()
 	if !ok {
 		return fmt.Errorf("still locked: %w", driver.ErrLocked)
 	}
 	x.SetLocked(false)
 	return nil
+}
+
+// UnlockedSinceBoot implements driver.BootUnlockReporter.
+func (x *extraDev) UnlockedSinceBoot(context.Context) (bool, error) {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	return !x.bootLocked, x.bootErr
+}
+
+// setBootLocked makes the phone one that has not been unlocked since it
+// started, or one that has.
+func (x *extraDev) setBootLocked(on bool) {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	x.bootLocked = on
+}
+
+func (x *extraDev) setBootErr(err error) {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	x.bootErr = err
 }
 
 func (x *extraDev) ListFiles(context.Context) ([]driver.FileInfo, error) {

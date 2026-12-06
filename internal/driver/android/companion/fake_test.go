@@ -37,8 +37,10 @@ type fakePhone struct {
 	// enabled_accessibility_services (issue #94).
 	ignoreWrites bool
 	// userLocked reports RUNNING_LOCKED for `am get-started-user-state 0`,
-	// as an FBE phone does after a reboot before its first unlock.
-	userLocked bool
+	// as an FBE phone does after a reboot before its first unlock;
+	// userUnlocking reports RUNNING_UNLOCKING, as it does for a moment once
+	// the PIN went in.
+	userLocked, userUnlocking bool
 	// deaf closes every connection at once, even while Pinky's service is
 	// listed: a service that never starts.
 	deaf bool
@@ -223,11 +225,14 @@ func (p *fakePhone) Shell(_ context.Context, cmd string) (string, error) {
 	p.shell = append(p.shell, cmd)
 	f := strings.Fields(cmd)
 	switch {
-	case cmd == "am get-started-user-state 0":
-		if p.userLocked {
-			return "RUNNING_LOCKED\n", nil
+	case cmd == UserStateCmd:
+		switch {
+		case p.userLocked:
+			return "[UserState: id=0, state=RUNNING_LOCKED, lastState=BOOTING, switching=false]\n", nil
+		case p.userUnlocking:
+			return "[UserState: id=0, state=RUNNING_UNLOCKING, lastState=RUNNING_LOCKED, switching=false]\n", nil
 		}
-		return "RUNNING_UNLOCKED\n", nil
+		return "[UserState: id=0, state=RUNNING_UNLOCKED, lastState=RUNNING_UNLOCKING, switching=false]\n", nil
 	case len(f) == 4 && f[0] == "settings" && f[1] == "get" && f[2] == "secure":
 		v, ok := p.settings[f[3]]
 		if !ok {

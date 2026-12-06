@@ -17393,6 +17393,30 @@ func (msgs Messages) GwStepUnlockWindowNoPad() string {
 	return Catalog.Format(msgs.locale, "gwStepUnlockWindowNoPad", nil)
 }
 
+// GwStepUnlockWindowRestarted says "Did not unlock without asking: the phone has not been unlocked since it restarted, and that first unlock is yours"
+// in the language the app shows.
+//
+// A step: an agent's step found the phone locked while unlock without
+// asking (unlockWindowTitle) is on, but the phone has not been unlocked
+// since it restarted. Pinky leaves that first unlock to the person (on the
+// phone, or from the computer with the unlock card) and entered nothing;
+// unlock without asking stays on for later locks. Shown only in other
+// languages; in English the gateway's own words show.
+func GwStepUnlockWindowRestarted() string { return In(i18n.Locale()).GwStepUnlockWindowRestarted() }
+
+// GwStepUnlockWindowRestarted says "Did not unlock without asking: the phone has not been unlocked since it restarted, and that first unlock is yours"
+// in the language of msgs.
+//
+// A step: an agent's step found the phone locked while unlock without
+// asking (unlockWindowTitle) is on, but the phone has not been unlocked
+// since it restarted. Pinky leaves that first unlock to the person (on the
+// phone, or from the computer with the unlock card) and entered nothing;
+// unlock without asking stays on for later locks. Shown only in other
+// languages; in English the gateway's own words show.
+func (msgs Messages) GwStepUnlockWindowRestarted() string {
+	return Catalog.Format(msgs.locale, "gwStepUnlockWindowRestarted", nil)
+}
+
 // GwStepUnlockWindowWrongPIN says "Unlocking without asking failed: the phone did not accept the saved PIN. Unlock without asking has ended"
 // in the language the app shows.
 //

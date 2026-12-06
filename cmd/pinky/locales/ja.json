@@ -967,6 +967,7 @@
   "gwStepSavedScreenshot": "スクリーンショットを “{path}” として保存しました",
   "gwStepUnlockWindowFailed": "確認なしでのロック解除に失敗しました。確認なしでのロック解除は終了しました",
   "gwStepUnlockWindowNoPad": "確認なしでのロック解除に失敗しました：Pinky がパスコード画面に入れず、何も入力しませんでした。確認なしでのロック解除は終了しました",
+  "gwStepUnlockWindowRestarted": "確認なしではロック解除しませんでした：スマホは再起動後まだロック解除されていません。再起動後の最初のロック解除はご自身にお任せします",
   "gwStepUnlockWindowWrongPIN": "確認なしでのロック解除に失敗しました：スマホが保存した PIN を受け付けませんでした。確認なしでのロック解除は終了しました",
   "gwStepUnlocked": "パソコンからロック解除しました",
   "gwStepUnlockedWindow": "確認なしでロック解除しました（{time} まで）",

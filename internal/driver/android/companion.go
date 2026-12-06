@@ -94,6 +94,10 @@ type companionLink struct {
 	// failed is why the service did not come on the last time the driver
 	// tried, for CompanionState; nil once it came on.
 	failed error
+	// notUnlocked is set while failed says the phone has not been unlocked
+	// since it started (CompanionStartNotUnlocked), so that Locked can see
+	// it without taking mu, which turning the service on holds for seconds.
+	notUnlocked atomic.Bool
 	// manual: the phone took the driver's last change to
 	// enabled_accessibility_services without an error and did not keep it
 	// (vivo's OriginOS 6, issue #94), so only the person can turn the
@@ -236,6 +240,7 @@ func (d *Device) companionOnLocked(ctx context.Context) error {
 	if err := k.client.Enable(ctx); err != nil {
 		if ctx.Err() == nil {
 			k.failed = err
+			k.notUnlocked.Store(isNotUnlocked(err))
 		}
 		if settingIgnored(err) {
 			if !k.manual {
@@ -262,6 +267,7 @@ func (d *Device) companionOnLocked(ctx context.Context) error {
 		d.disableLocked()
 		if ctx.Err() == nil {
 			k.failed = err
+			k.notUnlocked.Store(false)
 		}
 		return fmt.Errorf("version %s: %w", k.version, err)
 	}
@@ -274,6 +280,7 @@ func (d *Device) companionOnLocked(ctx context.Context) error {
 	k.info = info
 	k.reason = ""
 	k.failed = nil
+	k.notUnlocked.Store(false)
 	d.used()
 	if k.idle == nil {
 		k.idle = time.AfterFunc(d.companionLimit(), d.companionIdleCheck)
@@ -702,12 +709,41 @@ func (d *Device) companionRetryIfNotUnlocked() {
 	k := &d.comp
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	var se *driver.CompanionStartError
-	if errors.As(k.failed, &se) && se.Reason == driver.CompanionStartNotUnlocked {
+	d.companionRetryLocked()
+}
+
+// companionRetryLocked clears a Direct Boot failure backoff; the caller
+// holds d.comp.mu.
+func (d *Device) companionRetryLocked() {
+	k := &d.comp
+	if isNotUnlocked(k.failed) {
 		k.retryAt = time.Time{}
 		k.failed = nil
 		k.reason = ""
 	}
+	k.notUnlocked.Store(false)
+}
+
+// companionSeenUnlocked clears the Direct Boot failure backoff when Locked
+// finds the phone past its lock screen, which it is only once it has been
+// unlocked since it started: unlocked on the phone, the companion is used
+// again at once too. It takes mu only while there is such a backoff, and
+// never waits for it: whoever holds it is turning the service on or off and
+// records the outcome, and the next look at the lock tries again.
+func (d *Device) companionSeenUnlocked() {
+	k := &d.comp
+	if !k.notUnlocked.Load() || !k.mu.TryLock() {
+		return
+	}
+	defer k.mu.Unlock()
+	d.companionRetryLocked()
+}
+
+// isNotUnlocked reports whether err says the phone has not been unlocked
+// since it started (driver.CompanionStartNotUnlocked).
+func isNotUnlocked(err error) bool {
+	var se *driver.CompanionStartError
+	return errors.As(err, &se) && se.Reason == driver.CompanionStartNotUnlocked
 }
 
 // companionFailed turns the companion off after a call failed, so that

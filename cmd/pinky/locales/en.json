@@ -6466,6 +6466,10 @@
   "@gwStepUnlockWindowNoPad": {
     "description": "A step: unlocking without asking (unlockWindowTitle) for an agent's step failed before Pinky entered anything, so it ended. Shown only in other languages; in English the gateway's own words show."
   },
+  "gwStepUnlockWindowRestarted": "Did not unlock without asking: the phone has not been unlocked since it restarted, and that first unlock is yours",
+  "@gwStepUnlockWindowRestarted": {
+    "description": "A step: an agent's step found the phone locked while unlock without asking (unlockWindowTitle) is on, but the phone has not been unlocked since it restarted. Pinky leaves that first unlock to the person (on the phone, or from the computer with the unlock card) and entered nothing; unlock without asking stays on for later locks. Shown only in other languages; in English the gateway's own words show."
+  },
   "gwStepUnlockWindowWrongPIN": "Unlocking without asking failed: the phone did not accept the saved PIN. Unlock without asking has ended",
   "@gwStepUnlockWindowWrongPIN": {
     "description": "A step: the phone refused the saved PIN that unlock without asking (unlockWindowTitle) entered for an agent's step, so it ended and Pinky does not try the PIN again. Shown only in other languages; in English the gateway's own words show."

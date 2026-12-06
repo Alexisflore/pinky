@@ -220,6 +220,17 @@ Only the reporter can tell: the model and OriginOS build; whether `settings get`
 
 Tests: `TestEnableOnAPhoneThatIgnoresTheChange`, `TestEnableWhenThePhoneDropsTheEntry` and `TestTurnOnOnAPhoneThatIgnoresTheChange` (fake phone with `ignoreWrites`), `TestCompanionManual` in the driver (`ignoringRunner`) and in the client, `TestCompanionInstallOnAPhoneThatIgnoresTheChange`. Part 2: `TestCompanionManualStaysOn` (after a task, after an update, across a restart through the file, and cleared when a change is kept) and `TestCompanionNotManualGoesOff` in the driver, `TestCompanionManualOn` in the client.
 
+## Before the first unlock after a restart (GitHub issue #287, 2026-12-06)
+
+An Android phone that restarted keeps user 0 `RUNNING_LOCKED` (Direct Boot) until its first unlock, and Android does not bind the companion's service before it: the app is not direct-boot aware. Unlocking such a phone from the computer failed after about 20 s. To read the lock screen (`readLockNodes`), the driver turned the service on, and `Enable` wrote the setting and waited its 10 s for an answer that could not come, while the lock screen dozed and took the PIN pad with it before uiautomator read it. A second try within the next 2 minutes (`companionFailRetry`) skipped the companion and worked.
+
+- `Enable` and `TurnOn` read user 0's state first (`UserStateCmd`, `am get-started-user-state 0`). Before the first unlock they fail at once with `driver.CompanionStartError{Reason: "not_unlocked"}` (`driver.CompanionStartNotUnlocked`), without writing the setting or waiting, and unlocking reads the lock screen with uiautomator. `showBouncer` also wakes the screen (`wakeNow`) before the tap or swipe that brings up the PIN pad, in case a slow read let the lock screen doze.
+- `BootLocked` reads only the word after `state=`: `BOOTING` and `RUNNING_LOCKED` count as locked. Android prints `[UserState: id=0, state=RUNNING_LOCKED, lastState=BOOTING, switching=false]`, and while the phone unlocks `state=RUNNING_UNLOCKING, lastState=RUNNING_LOCKED`: `UserState.setState` keeps the state before as `lastState`. The first version looked for `RUNNING_LOCKED` anywhere in the output and took that moment for locked. Output without `state=` counts as locked only when it names `RUNNING_LOCKED`, and a command that fails or is missing counts as unlocked, so `Enable` goes on as before there.
+- The driver then waits `companionFailRetry`, as after any failure, but ends that wait once the phone is unlocked: after an unlock from the computer (`markUnlocked`), and when `Locked` finds the lock screen gone, as after the person unlocked the phone on it (`companionSeenUnlocked`). `Locked` never waits for the companion's lock, which turning the service on holds for seconds: it looks at the `notUnlocked` flag, takes the lock only when it is free (`TryLock`), and otherwise leaves the wait to its next look. The wait after any other failure stays.
+- Unlock without asking leaves this first unlock to the person (`driver.BootUnlockReporter`, [gateway.md](gateway.md#unlock-without-asking)).
+
+Tests: `TestEnableBeforeFirstUnlock`, `TestTurnOnBeforeFirstUnlock`, `TestEnableWhileUnlocking` and `TestBootLocked` (the fake phone prints Android's format), and in the driver `TestCompanionNotUnlockedFastFailAndResetAfterUnlock` and `TestCompanionTriedAgainOnceSeenUnlocked`. Not tried here on a phone or an emulator.
+
 ## Results
 
 ### Round 3: the two emulators
