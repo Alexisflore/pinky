@@ -16,8 +16,10 @@ var ErrPhoneInUse = errors.New("an agent is using the phone")
 // person, for the client's automatic updates (driver.CompanionUpdater). It
 // refuses while an agent holds the phone, and holds the phone's action lock
 // while it installs, so an agent that connects meanwhile waits for the
-// update rather than reading the screen through an app being replaced. The
-// person's own Update button uses InstallCompanion.
+// update rather than reading the screen through an app being replaced. An
+// app signed with another key stays as it is (driver.ErrNeedsReplace). The
+// person's own Update button uses InstallCompanion, and their Reinstall
+// ReplaceCompanion.
 func (g *Gateway) UpdateCompanion(ctx context.Context, deviceID string) (driver.CompanionUpdate, error) {
 	d, err := g.device(deviceID)
 	if err != nil {

@@ -134,27 +134,34 @@ func FindCompanionAPK() (string, error) {
 	return "", fmt.Errorf("%w; looked in %s", errNoCompanionAPK, strings.Join(cands, ", "))
 }
 
-// CompanionInstall says what SetUpCompanion did.
+// CompanionInstall says what SetUpCompanion or ReplaceCompanion did.
 type CompanionInstall struct {
 	APK       string            // the bundled APK compared or installed
 	Bundled   companion.Version // its version; zero when it has no version file
 	Before    companion.Version // the installed version before; zero when it was missing
 	Installed bool              // the APK was installed
-	Replaced  bool              // an installed build signed with another key was uninstalled first
+	// Replaced: an installed build signed with another key was removed,
+	// all of its data with it, and the APK installed (ReplaceCompanion
+	// only: SetUpCompanion never removes anything). OldPublicKey: that
+	// build was signed with the old public key. Removed: the build was
+	// removed, and the APK then did not install, so the phone has none.
+	Replaced, OldPublicKey, Removed bool
 }
 
 // CompanionState implements driver.CompanionInstaller: missing (or no_apk
 // when Pinky has no APK to install either); public_key when the installed
 // build is signed with the public key of the builds until 2026-11-08 and
-// the bundled APK with another; outdated when the installed versionCode is
-// lower than the bundled APK's, or it is signed with another key; on when
-// its accessibility service is on now (an agent works, or the person
-// turned it on), manual_on instead on a phone where only the person can
-// turn it on, which then stays on until they turn it off; manual when it
-// is off and the phone did not keep the driver's last change to its
-// accessibility settings, so only the person can turn it on; off when it
-// is off and did not come on the last time the driver tried; ready
-// otherwise: Pinky turns it on while an agent works.
+// the bundled APK with another; signed_elsewhere when it is signed with
+// another key, or refused an update in place as signed with one where
+// Android does not show its key (refusedInPlace); outdated when the
+// installed versionCode is lower than the bundled APK's; on when its
+// accessibility service is on now (an agent works, or the person turned
+// it on), manual_on instead on a phone where only the person can turn it
+// on, which then stays on until they turn it off; manual when it is off
+// and the phone did not keep the driver's last change to its accessibility
+// settings, so only the person can turn it on; off when it is off and did
+// not come on the last time the driver tried; ready otherwise: Pinky turns
+// it on while an agent works.
 func (d *Device) CompanionState(ctx context.Context) (driver.CompanionState, error) {
 	c := d.newCompanion()
 	defer c.Close()
@@ -174,7 +181,9 @@ func (d *Device) CompanionState(ctx context.Context) (driver.CompanionState, err
 			switch {
 			case inst.SignedElsewhere(bundled) && inst.Signer == companion.OldPublicSigner:
 				return driver.CompanionPublicKey, nil
-			case inst.Code > 0 && inst.Code < bundled.Code || inst.SignedElsewhere(bundled):
+			case d.signedElsewhere(inst, bundled):
+				return driver.CompanionSignedElsewhere, nil
+			case inst.Code > 0 && inst.Code < bundled.Code:
 				return driver.CompanionOutdated, nil
 			}
 		}
@@ -222,20 +231,41 @@ func (d *Device) InstallCompanion(ctx context.Context) error {
 	return err
 }
 
+// ReplaceCompanion implements driver.CompanionReplacer: SetUpCompanion,
+// except that a build signed with another key is removed, all of the app's
+// data with it, and the APK installed in its place, once the phone took
+// the APK over USB (installCompanionAPK). The client calls it only once
+// the person confirmed that.
+func (d *Device) ReplaceCompanion(ctx context.Context) (driver.CompanionReplace, error) {
+	res, err := d.setUpCompanion(ctx, false, true)
+	r := driver.CompanionReplace{From: versionLine(res.Before), Replaced: res.Replaced, OldPublicKey: res.OldPublicKey, Removed: res.Removed}
+	switch {
+	case res.Installed:
+		r.To = versionLine(res.Bundled)
+	case !res.Removed:
+		r.To = r.From
+	}
+	return r, err
+}
+
 // SetUpCompanion installs the bundled companion APK when the phone has none
 // or an older build (or, with force, any build that differs from it), and
 // checks that its accessibility service comes on, keeping the person's
 // other services. It is for setup only, when the person asks: the driver
-// never installs anything by itself. A build signed with another key
-// cannot be updated in place; it is turned off, uninstalled (Pinky's own
-// package only, and all of the app's data with it, see replaceCompanion)
-// and replaced. On phones whose Google Play Protect checks adb installs,
-// the phone asks the person to allow the app, and the install waits for
-// the answer, up to ctx. The service goes off again a few seconds later,
-// unless an agent works on the phone (Pinky turns it on only while one
-// does) or it stays on as after a task (companionKept), for Pinky on the
-// phone, say.
+// never installs anything by itself. It never removes an installed build:
+// one signed with another key, which Android does not update in place, is
+// left as it is, with driver.ErrNeedsReplace (ReplaceCompanion replaces
+// it). On phones whose Google Play Protect checks adb installs, the phone
+// asks the person to allow the app, and the install waits for the answer,
+// up to ctx. The service goes off again a few seconds later, unless an
+// agent works on the phone (Pinky turns it on only while one does) or it
+// stays on as after a task (companionKept), for Pinky on the phone, say.
 func (d *Device) SetUpCompanion(ctx context.Context, force bool) (CompanionInstall, error) {
+	return d.setUpCompanion(ctx, force, false)
+}
+
+// setUpCompanion is SetUpCompanion, and with replace ReplaceCompanion.
+func (d *Device) setUpCompanion(ctx context.Context, force, replace bool) (CompanionInstall, error) {
 	var res CompanionInstall
 	c := d.newCompanion()
 	defer c.Close()
@@ -249,7 +279,7 @@ func (d *Device) SetUpCompanion(ctx context.Context, force bool) (CompanionInsta
 	if apkErr == nil {
 		_, res.Bundled, _ = apkVersion(apk)
 	}
-	need := !installed || res.Bundled.Code > 0 && res.Before.Code < res.Bundled.Code || res.Before.SignedElsewhere(res.Bundled)
+	need := !installed || res.Bundled.Code > 0 && res.Before.Code < res.Bundled.Code || d.signedElsewhere(res.Before, res.Bundled)
 	if !need && force && apkErr == nil {
 		local, err := fileSHA256(apk)
 		if err != nil {
@@ -262,7 +292,7 @@ func (d *Device) SetUpCompanion(ctx context.Context, force bool) (CompanionInsta
 		if apkErr != nil {
 			return res, fmt.Errorf("%w: %w", apkErr, driver.ErrUnsupported)
 		}
-		if err := d.installCompanionAPK(ctx, c, apk, res.Before, &res); err != nil {
+		if err := d.installCompanionAPK(ctx, c, apk, installed, replace, &res); err != nil {
 			return res, err
 		}
 	}
@@ -299,64 +329,126 @@ func (d *Device) tryCompanion(ctx context.Context) error {
 	return nil
 }
 
-// installCompanionAPK installs the APK, replacing a build signed with
-// another key: one known to be (before), or one the install refuses.
-func (d *Device) installCompanionAPK(ctx context.Context, c *companion.Client, apk string, before companion.Version, res *CompanionInstall) error {
-	_, bundled, _ := apkVersion(apk)
-	var err error
-	if before.SignedElsewhere(bundled) {
-		err = errSignedElsewhere
-	} else {
-		// The app's process goes away during the install: close the
-		// driver's link to it first, as UpdateCompanion does, while the app
-		// still answers. Closed afterwards, with the new process still
-		// starting, nobody would answer that Pinky on the phone keeps the
-		// service on, and the service would go off, and on-phone mode with
-		// it.
-		d.companionOff("updating the app")
-		err = c.Install(ctx, apk)
+// installCompanionAPK installs the APK, over the installed build if there
+// is one (installed, res.Before). A build signed with another key, known
+// to be or found so by the install (INSTALL_FAILED_UPDATE_INCOMPATIBLE), is
+// left as it is, with driver.ErrNeedsReplace, unless replace: then the
+// install over it is the check that the phone takes the APK over USB, as
+// Android refuses an update for its key only after the install's other
+// checks (Google Play Protect's, and the phone's own rules for installs
+// over USB, such as Xiaomi's Install via USB). Any other refusal ends it
+// with nothing removed; only that one has replaceCompanion remove the
+// build and install the APK.
+func (d *Device) installCompanionAPK(ctx context.Context, c *companion.Client, apk string, installed, replace bool, res *CompanionInstall) error {
+	before, bundled := res.Before, res.Bundled
+	elsewhere := installed && d.signedElsewhere(before, bundled)
+	if elsewhere && !replace {
+		return fmt.Errorf("android: the installed companion is signed with %s: %w", signerLine(before.Signer), driver.ErrNeedsReplace)
 	}
-	if errors.Is(err, errSignedElsewhere) || err != nil && strings.Contains(err.Error(), "INSTALL_FAILED_UPDATE_INCOMPATIBLE") {
-		d.cfg.logf("android: %s: the installed companion is signed with another key (%s); replacing it", d.info.ID, signerLine(before.Signer))
-		if err := d.replaceCompanion(ctx, c, apk); err != nil {
+	if elsewhere {
+		// Not a reason to stop: the person is at the phone, having just
+		// confirmed, and the check is whether the install below passes.
+		if asks, why := installAsks(ctx, d.companionRunner()); asks {
+			d.cfg.logf("android: %s: %s; the phone may ask the person to allow the install, before Pinky removes anything", d.info.ID, why)
+		}
+	}
+	// The app's process goes away during the install: close the driver's
+	// link to it first, as UpdateCompanion does, while the app still
+	// answers. Closed afterwards, with the new process still starting,
+	// nobody would answer that Pinky on the phone keeps the service on, and
+	// the service would go off, and on-phone mode with it.
+	d.companionOff("updating the app")
+	err := c.Install(ctx, apk)
+	if installed && incompatible(err) {
+		d.noteRefusedInPlace(before, bundled)
+		if !replace {
+			return fmt.Errorf("%w: %w", err, driver.ErrNeedsReplace)
+		}
+		d.cfg.logf("android: %s: the phone takes the companion APK but not over the installed one, signed with %s: removing that, and its data, as the person confirmed", d.info.ID, signerLine(before.Signer))
+		if err := d.replaceCompanion(ctx, c, apk, res); err != nil {
 			return err
 		}
 		res.Replaced = true
+		res.OldPublicKey = before.Signer == companion.OldPublicSigner
 		err = nil
 	}
 	if err != nil {
 		return wrapErr(err)
 	}
 	res.Installed = true
-	d.cfg.logf("android: %s: installed the companion %s (%d)", d.info.ID, res.Bundled.Name, res.Bundled.Code)
+	d.cfg.logf("android: %s: installed the companion %s (%d) (replaced: %v)", d.info.ID, res.Bundled.Name, res.Bundled.Code, res.Replaced)
 	return nil
 }
 
-// errSignedElsewhere: the installed build is signed with another key than
-// the APK, so `pm install -r` would refuse it.
-var errSignedElsewhere = errors.New("the installed companion is signed with another key")
+// incompatible reports whether an install failed because the installed
+// build is signed with another key, which Android updates only with a
+// build signed with the same.
+func incompatible(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "INSTALL_FAILED_UPDATE_INCOMPATIBLE")
+}
 
-// replaceCompanion removes the installed build and installs the APK. The
-// service goes off first, so that Android does not rewrite the person's
-// accessibility setting when the package goes. The uninstall deletes all
-// of the app's data, and nothing brings it back (the app allows no
-// backups): the model keys the person saved, their schedules, past tasks,
-// the notes Pinky keeps across tasks and the rest of what they set on the
-// phone, on-phone mode among it. An update in place keeps all of it.
-func (d *Device) replaceCompanion(ctx context.Context, c *companion.Client, apk string) error {
+// signedElsewhere reports whether the installed build inst is signed with
+// another key than the bundled one: as Android shows it, or as an update
+// in place found where it does not (refusedInPlace).
+func (d *Device) signedElsewhere(inst, bundled companion.Version) bool {
+	return inst.SignedElsewhere(bundled) || d.refusedInPlace(inst, bundled)
+}
+
+// refusedInPlace reports whether the installed build inst refused an
+// update in place to the bundled build as signed with another key, which
+// Android did not show (noteRefusedInPlace). A build installed since, by
+// hand say, or another bundled APK, starts afresh.
+func (d *Device) refusedInPlace(inst, bundled companion.Version) bool {
+	k := &d.comp
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return k.incompatibleWith != (companion.Version{}) && k.incompatible == inst && k.incompatibleWith == bundled
+}
+
+// noteRefusedInPlace remembers that the installed build inst refused an
+// update in place to the bundled build as signed with another key.
+func (d *Device) noteRefusedInPlace(inst, bundled companion.Version) {
+	if bundled == (companion.Version{}) {
+		return
+	}
+	k := &d.comp
+	k.mu.Lock()
+	k.incompatible, k.incompatibleWith = inst, bundled
+	k.mu.Unlock()
+}
+
+// replaceCompanion removes the installed build and installs the APK, once
+// the person confirmed it (ReplaceCompanion) and the phone took the APK
+// over USB (installCompanionAPK). The service goes off first, so that
+// Android does not rewrite the person's accessibility setting when the
+// package goes. The uninstall deletes all of the app's data, and nothing
+// brings it back (the app allows no backups): the model keys the person
+// saved, their schedules, past tasks, the notes Pinky keeps across tasks
+// and the rest of what they set on the phone, on-phone mode among it. An
+// update in place keeps all of it. When the build is gone and the APK
+// then does not install, res.Removed says so: the phone has no app now.
+func (d *Device) replaceCompanion(ctx context.Context, c *companion.Client, apk string, res *CompanionInstall) error {
 	d.companionOff("replacing the app")
 	if err := c.ForceDisable(ctx); err != nil {
 		return wrapErr(err)
 	}
 	if err := c.Uninstall(ctx); err != nil {
+		// It may have gone all the same, as when the connection dropped
+		// before pm answered.
+		if _, still, verr := c.InstalledVersion(ctx); verr == nil && !still {
+			res.Removed = true
+		}
 		return wrapErr(err)
 	}
 	if err := c.Install(ctx, apk); err != nil {
+		res.Removed = true
+		d.cfg.logf("android: %s: removed the companion, and its data with it, and the new one did not install: %v", d.info.ID, err)
 		return wrapErr(err)
 	}
 	k := &d.comp
 	k.mu.Lock()
 	k.checked, k.retryAt = false, time.Time{}
+	k.incompatible, k.incompatibleWith = companion.Version{}, companion.Version{}
 	k.mu.Unlock()
 	return nil
 }
@@ -431,4 +523,7 @@ func fileSHA256(path string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-var _ driver.CompanionInstaller = (*Device)(nil)
+var (
+	_ driver.CompanionInstaller = (*Device)(nil)
+	_ driver.CompanionReplacer  = (*Device)(nil)
+)

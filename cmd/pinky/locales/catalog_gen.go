@@ -7172,7 +7172,9 @@ func (msgs Messages) CheckCompanionPass() string {
 //
 // The checkup, Pinky on the phone: the installed app is signed with the key
 // of the builds until 8 November 2026, which was public, so anyone could
-// make a fake update of it; an Update button follows.
+// make a fake update of it. Only a reinstall replaces it, which deletes the
+// app's data on the phone: a Reinstall button follows, which asks to
+// confirm.
 func CheckCompanionPublicKey() string { return In(i18n.Locale()).CheckCompanionPublicKey() }
 
 // CheckCompanionPublicKey says "Installed, but signed with an old key that is public; Pinky carries the version signed with its private key."
@@ -7180,9 +7182,33 @@ func CheckCompanionPublicKey() string { return In(i18n.Locale()).CheckCompanionP
 //
 // The checkup, Pinky on the phone: the installed app is signed with the key
 // of the builds until 8 November 2026, which was public, so anyone could
-// make a fake update of it; an Update button follows.
+// make a fake update of it. Only a reinstall replaces it, which deletes the
+// app's data on the phone: a Reinstall button follows, which asks to
+// confirm.
 func (msgs Messages) CheckCompanionPublicKey() string {
 	return Catalog.Format(msgs.locale, "checkCompanionPublicKey", nil)
+}
+
+// CheckCompanionSignedElsewhere says "Installed, but signed with another key, so only a reinstall, which deletes its data, can update it."
+// in the language the app shows.
+//
+// The checkup, Pinky on the phone: the installed app is signed with another
+// key than the version this Pinky carries, as a build from the source is,
+// and Android updates an app only with a version signed with the same key.
+// Reinstalling it deletes the app's data on the phone; a Reinstall button
+// follows, which asks to confirm.
+func CheckCompanionSignedElsewhere() string { return In(i18n.Locale()).CheckCompanionSignedElsewhere() }
+
+// CheckCompanionSignedElsewhere says "Installed, but signed with another key, so only a reinstall, which deletes its data, can update it."
+// in the language of msgs.
+//
+// The checkup, Pinky on the phone: the installed app is signed with another
+// key than the version this Pinky carries, as a build from the source is,
+// and Android updates an app only with a version signed with the same key.
+// Reinstalling it deletes the app's data on the phone; a Reinstall button
+// follows, which asks to confirm.
+func (msgs Messages) CheckCompanionSignedElsewhere() string {
+	return Catalog.Format(msgs.locale, "checkCompanionSignedElsewhere", nil)
 }
 
 // CheckCompanionTitle says "Pinky on the phone"
@@ -9531,22 +9557,46 @@ func (msgs Messages) CompanionLineOutdated() string {
 	return Catalog.Format(msgs.locale, "companionLineOutdated", nil)
 }
 
-// CompanionLinePublicKey says "Pinky on the phone has a security update"
+// CompanionLinePublicKey says "Pinky on the phone needs a reinstall for a security fix"
 // in the language the app shows.
 //
 // Settings › Phones: a phone's line about Pinky on the phone when the
-// installed app is signed with the old public key and this Pinky carries
-// the version signed with its private key.
+// installed app is signed with the old public key, which anyone could sign
+// a fake update with, and this Pinky carries the version signed with its
+// private key; only a reinstall, which deletes the app's data on the phone,
+// replaces it.
 func CompanionLinePublicKey() string { return In(i18n.Locale()).CompanionLinePublicKey() }
 
-// CompanionLinePublicKey says "Pinky on the phone has a security update"
+// CompanionLinePublicKey says "Pinky on the phone needs a reinstall for a security fix"
 // in the language of msgs.
 //
 // Settings › Phones: a phone's line about Pinky on the phone when the
-// installed app is signed with the old public key and this Pinky carries
-// the version signed with its private key.
+// installed app is signed with the old public key, which anyone could sign
+// a fake update with, and this Pinky carries the version signed with its
+// private key; only a reinstall, which deletes the app's data on the phone,
+// replaces it.
 func (msgs Messages) CompanionLinePublicKey() string {
 	return Catalog.Format(msgs.locale, "companionLinePublicKey", nil)
+}
+
+// CompanionLineSignedElsewhere says "Pinky on the phone needs a reinstall to update"
+// in the language the app shows.
+//
+// Settings › Phones: a phone's line about Pinky on the phone when the
+// installed app is signed with another key than the version this Pinky
+// comes with, so only a reinstall, which deletes the app's data on the
+// phone, updates it.
+func CompanionLineSignedElsewhere() string { return In(i18n.Locale()).CompanionLineSignedElsewhere() }
+
+// CompanionLineSignedElsewhere says "Pinky on the phone needs a reinstall to update"
+// in the language of msgs.
+//
+// Settings › Phones: a phone's line about Pinky on the phone when the
+// installed app is signed with another key than the version this Pinky
+// comes with, so only a reinstall, which deletes the app's data on the
+// phone, updates it.
+func (msgs Messages) CompanionLineSignedElsewhere() string {
+	return Catalog.Format(msgs.locale, "companionLineSignedElsewhere", nil)
 }
 
 // CompanionLineReady says "Pinky on the phone turns on only while an agent works"
@@ -9855,28 +9905,308 @@ func (msgs Messages) CompanionOnToast(name string) string {
 	return Catalog.Format(msgs.locale, "companionOnToast", map[string]any{"name": name})
 }
 
-// CompanionPublicKeyBody says "Pinky on this phone is signed with an old key that is public, so anyone could make a fake update of it. The new versi…"
+// CompanionPublicKeyBody says "Pinky on this phone is signed with an old key that is public, so anyone could make a fake update of it. Reinstall it …"
 // in the language the app shows.
 //
 // The Pinky on the phone card, when the installed app is signed with the
 // key of the builds until 8 November 2026, which was public, and this Pinky
-// carries the version signed with its private key: why to update soon.
-// Shown in place of the usual update text, often on phones where the person
-// has to click Update because the phone asks before installs over USB. Keep
-// it plain, not alarming. The card is in a narrow side panel.
+// carries the version signed with its private key: why to reinstall it
+// soon. Android updates an app only with a version signed with the same
+// key, so only a reinstall replaces it, which deletes the app's data on the
+// phone: companionReinstallDeletes follows, and a Reinstall button, which
+// asks to confirm. Keep it plain, not alarming. The card is in a narrow
+// side panel.
 func CompanionPublicKeyBody() string { return In(i18n.Locale()).CompanionPublicKeyBody() }
 
-// CompanionPublicKeyBody says "Pinky on this phone is signed with an old key that is public, so anyone could make a fake update of it. The new versi…"
+// CompanionPublicKeyBody says "Pinky on this phone is signed with an old key that is public, so anyone could make a fake update of it. Reinstall it …"
 // in the language of msgs.
 //
 // The Pinky on the phone card, when the installed app is signed with the
 // key of the builds until 8 November 2026, which was public, and this Pinky
-// carries the version signed with its private key: why to update soon.
-// Shown in place of the usual update text, often on phones where the person
-// has to click Update because the phone asks before installs over USB. Keep
-// it plain, not alarming. The card is in a narrow side panel.
+// carries the version signed with its private key: why to reinstall it
+// soon. Android updates an app only with a version signed with the same
+// key, so only a reinstall replaces it, which deletes the app's data on the
+// phone: companionReinstallDeletes follows, and a Reinstall button, which
+// asks to confirm. Keep it plain, not alarming. The card is in a narrow
+// side panel.
 func (msgs Messages) CompanionPublicKeyBody() string {
 	return Catalog.Format(msgs.locale, "companionPublicKeyBody", nil)
+}
+
+// CompanionReinstall says "Reinstall"
+// in the language the app shows.
+//
+// The Pinky on the phone card and the checkup, when the installed app is
+// signed with another key: the button that asks to confirm reinstalling the
+// app, and the button of that dialog (companionReinstallConfirmTitle) that
+// reinstalls it, which deletes the app's data on the phone.
+func CompanionReinstall() string { return In(i18n.Locale()).CompanionReinstall() }
+
+// CompanionReinstall says "Reinstall"
+// in the language of msgs.
+//
+// The Pinky on the phone card and the checkup, when the installed app is
+// signed with another key: the button that asks to confirm reinstalling the
+// app, and the button of that dialog (companionReinstallConfirmTitle) that
+// reinstalls it, which deletes the app's data on the phone.
+func (msgs Messages) CompanionReinstall() string {
+	return Catalog.Format(msgs.locale, "companionReinstall", nil)
+}
+
+// CompanionReinstallCancel says "Cancel"
+// in the language the app shows.
+//
+// The dialog that confirms reinstalling Pinky on the phone: the button that
+// closes it, changing nothing.
+func CompanionReinstallCancel() string { return In(i18n.Locale()).CompanionReinstallCancel() }
+
+// CompanionReinstallCancel says "Cancel"
+// in the language of msgs.
+//
+// The dialog that confirms reinstalling Pinky on the phone: the button that
+// closes it, changing nothing.
+func (msgs Messages) CompanionReinstallCancel() string {
+	return Catalog.Format(msgs.locale, "companionReinstallCancel", nil)
+}
+
+// CompanionReinstallConfirmMessage says "This deletes Pinky's data on the phone, which you can't undo: its saved API keys, scheduled tasks, Activity, Memory a…"
+// in the language the app shows.
+//
+// The message of the dialog that confirms reinstalling Pinky on the phone.
+// The installed app is signed with another key, and Android updates an app
+// only with a version signed with the same key, so Pinky removes it and
+// installs its own. Removing it deletes all of the app's data on the phone,
+// which nothing brings back: the API keys saved for its AI models, its
+// scheduled tasks, its Activity (the tasks it ran), its Memory and its
+// settings. Name these as the app on the phone does. The phone may ask the
+// person to allow the install before and after the removal.
+func CompanionReinstallConfirmMessage() string {
+	return In(i18n.Locale()).CompanionReinstallConfirmMessage()
+}
+
+// CompanionReinstallConfirmMessage says "This deletes Pinky's data on the phone, which you can't undo: its saved API keys, scheduled tasks, Activity, Memory a…"
+// in the language of msgs.
+//
+// The message of the dialog that confirms reinstalling Pinky on the phone.
+// The installed app is signed with another key, and Android updates an app
+// only with a version signed with the same key, so Pinky removes it and
+// installs its own. Removing it deletes all of the app's data on the phone,
+// which nothing brings back: the API keys saved for its AI models, its
+// scheduled tasks, its Activity (the tasks it ran), its Memory and its
+// settings. Name these as the app on the phone does. The phone may ask the
+// person to allow the install before and after the removal.
+func (msgs Messages) CompanionReinstallConfirmMessage() string {
+	return Catalog.Format(msgs.locale, "companionReinstallConfirmMessage", nil)
+}
+
+// CompanionReinstallConfirmTitle says "Reinstall Pinky on {phone}?"
+// in the language the app shows.
+//
+// The title of the dialog that confirms reinstalling Pinky on the phone,
+// which deletes the app's data on the phone. phone is the phone's name.
+func CompanionReinstallConfirmTitle(phone string) string {
+	return In(i18n.Locale()).CompanionReinstallConfirmTitle(phone)
+}
+
+// CompanionReinstallConfirmTitle says "Reinstall Pinky on {phone}?"
+// in the language of msgs.
+//
+// The title of the dialog that confirms reinstalling Pinky on the phone,
+// which deletes the app's data on the phone. phone is the phone's name.
+func (msgs Messages) CompanionReinstallConfirmTitle(phone string) string {
+	return Catalog.Format(msgs.locale, "companionReinstallConfirmTitle", map[string]any{"phone": phone})
+}
+
+// CompanionReinstallDeletes says "Reinstalling deletes Pinky's data on the phone: its saved API keys, scheduled tasks, Activity, Memory and settings."
+// in the language the app shows.
+//
+// The Pinky on the phone card and the checkup, when the installed app is
+// signed with another key, which only a reinstall replaces: what the
+// reinstall deletes. Name these as the app on the phone does.
+func CompanionReinstallDeletes() string { return In(i18n.Locale()).CompanionReinstallDeletes() }
+
+// CompanionReinstallDeletes says "Reinstalling deletes Pinky's data on the phone: its saved API keys, scheduled tasks, Activity, Memory and settings."
+// in the language of msgs.
+//
+// The Pinky on the phone card and the checkup, when the installed app is
+// signed with another key, which only a reinstall replaces: what the
+// reinstall deletes. Name these as the app on the phone does.
+func (msgs Messages) CompanionReinstallDeletes() string {
+	return Catalog.Format(msgs.locale, "companionReinstallDeletes", nil)
+}
+
+// CompanionReinstallLabel says "Reinstall Pinky on {name}"
+// in the language the app shows.
+//
+// The accessibility label of the Reinstall button of the Pinky on the phone
+// card. name is the phone's name.
+func CompanionReinstallLabel(name string) string {
+	return In(i18n.Locale()).CompanionReinstallLabel(name)
+}
+
+// CompanionReinstallLabel says "Reinstall Pinky on {name}"
+// in the language of msgs.
+//
+// The accessibility label of the Reinstall button of the Pinky on the phone
+// card. name is the phone's name.
+func (msgs Messages) CompanionReinstallLabel(name string) string {
+	return Catalog.Format(msgs.locale, "companionReinstallLabel", map[string]any{"name": name})
+}
+
+// CompanionReinstallRefusedUSB says "This phone refused an install over USB, so Pinky leaves the reinstall to you: remove Pinky from the phone, then insta…"
+// in the language the app shows.
+//
+// The Pinky on the phone card and the checkup, when the installed app is
+// signed with another key and the phone refused to install the app over USB
+// (Xiaomi's Install via USB, say): the new version might not install once
+// the old one is gone, so Pinky does not reinstall it, and the person does
+// it on the phone. Links to the APK and to the README's steps for
+// installing it by hand follow.
+func CompanionReinstallRefusedUSB() string { return In(i18n.Locale()).CompanionReinstallRefusedUSB() }
+
+// CompanionReinstallRefusedUSB says "This phone refused an install over USB, so Pinky leaves the reinstall to you: remove Pinky from the phone, then insta…"
+// in the language of msgs.
+//
+// The Pinky on the phone card and the checkup, when the installed app is
+// signed with another key and the phone refused to install the app over USB
+// (Xiaomi's Install via USB, say): the new version might not install once
+// the old one is gone, so Pinky does not reinstall it, and the person does
+// it on the phone. Links to the APK and to the README's steps for
+// installing it by hand follow.
+func (msgs Messages) CompanionReinstallRefusedUSB() string {
+	return Catalog.Format(msgs.locale, "companionReinstallRefusedUSB", nil)
+}
+
+// CompanionReinstallTitle says "Reinstall Pinky on the phone"
+// in the language the app shows.
+//
+// The title of the Pinky on the phone card when the installed app is signed
+// with another key, which only a reinstall replaces.
+func CompanionReinstallTitle() string { return In(i18n.Locale()).CompanionReinstallTitle() }
+
+// CompanionReinstallTitle says "Reinstall Pinky on the phone"
+// in the language of msgs.
+//
+// The title of the Pinky on the phone card when the installed app is signed
+// with another key, which only a reinstall replaces.
+func (msgs Messages) CompanionReinstallTitle() string {
+	return Catalog.Format(msgs.locale, "companionReinstallTitle", nil)
+}
+
+// CompanionRemovedBody says "To reinstall it, Pinky removed the old version, which deleted its data (saved API keys, scheduled tasks, Activity, Me…"
+// in the language the app shows.
+//
+// The Pinky on the phone card after Pinky removed the app to reinstall it,
+// which deleted all of its data on the phone, and the new version then did
+// not install. Name the data as the app on the phone does. Why the install
+// failed follows, then the Install button and links to the APK and to the
+// README's steps for installing it by hand.
+func CompanionRemovedBody() string { return In(i18n.Locale()).CompanionRemovedBody() }
+
+// CompanionRemovedBody says "To reinstall it, Pinky removed the old version, which deleted its data (saved API keys, scheduled tasks, Activity, Me…"
+// in the language of msgs.
+//
+// The Pinky on the phone card after Pinky removed the app to reinstall it,
+// which deleted all of its data on the phone, and the new version then did
+// not install. Name the data as the app on the phone does. Why the install
+// failed follows, then the Install button and links to the APK and to the
+// README's steps for installing it by hand.
+func (msgs Messages) CompanionRemovedBody() string {
+	return Catalog.Format(msgs.locale, "companionRemovedBody", nil)
+}
+
+// CompanionRemovedTitle says "Pinky was removed from the phone"
+// in the language the app shows.
+//
+// The title of the Pinky on the phone card after Pinky removed the app to
+// reinstall it, and the new version then did not install: the phone has no
+// Pinky now.
+func CompanionRemovedTitle() string { return In(i18n.Locale()).CompanionRemovedTitle() }
+
+// CompanionRemovedTitle says "Pinky was removed from the phone"
+// in the language of msgs.
+//
+// The title of the Pinky on the phone card after Pinky removed the app to
+// reinstall it, and the new version then did not install: the phone has no
+// Pinky now.
+func (msgs Messages) CompanionRemovedTitle() string {
+	return Catalog.Format(msgs.locale, "companionRemovedTitle", nil)
+}
+
+// CompanionReplacedBody says "This deleted its data on the phone: saved API keys, scheduled tasks, Activity, Memory and settings."
+// in the language the app shows.
+//
+// The card on a phone's page after Pinky reinstalled Pinky on the phone, as
+// the person confirmed: removing the old version deleted all of the app's
+// data on the phone, which nothing brings back. Name these as the app on
+// the phone does.
+func CompanionReplacedBody() string { return In(i18n.Locale()).CompanionReplacedBody() }
+
+// CompanionReplacedBody says "This deleted its data on the phone: saved API keys, scheduled tasks, Activity, Memory and settings."
+// in the language of msgs.
+//
+// The card on a phone's page after Pinky reinstalled Pinky on the phone, as
+// the person confirmed: removing the old version deleted all of the app's
+// data on the phone, which nothing brings back. Name these as the app on
+// the phone does.
+func (msgs Messages) CompanionReplacedBody() string {
+	return Catalog.Format(msgs.locale, "companionReplacedBody", nil)
+}
+
+// CompanionReplacedDismiss says "Got it"
+// in the language the app shows.
+//
+// The button of the card that says Pinky on the phone was reinstalled: it
+// closes the card.
+func CompanionReplacedDismiss() string { return In(i18n.Locale()).CompanionReplacedDismiss() }
+
+// CompanionReplacedDismiss says "Got it"
+// in the language of msgs.
+//
+// The button of the card that says Pinky on the phone was reinstalled: it
+// closes the card.
+func (msgs Messages) CompanionReplacedDismiss() string {
+	return Catalog.Format(msgs.locale, "companionReplacedDismiss", nil)
+}
+
+// CompanionReplacedTitle says "Pinky on the phone was reinstalled"
+// in the language the app shows.
+//
+// The title of the card on a phone's page after Pinky reinstalled Pinky on
+// the phone, as the person confirmed. It stays until the person closes it.
+func CompanionReplacedTitle() string { return In(i18n.Locale()).CompanionReplacedTitle() }
+
+// CompanionReplacedTitle says "Pinky on the phone was reinstalled"
+// in the language of msgs.
+//
+// The title of the card on a phone's page after Pinky reinstalled Pinky on
+// the phone, as the person confirmed. It stays until the person closes it.
+func (msgs Messages) CompanionReplacedTitle() string {
+	return Catalog.Format(msgs.locale, "companionReplacedTitle", nil)
+}
+
+// CompanionSignedElsewhereBody says "Pinky on this phone is signed with another key, as builds from the source are, so Android can't update it to the vers…"
+// in the language the app shows.
+//
+// The Pinky on the phone card, when the installed app is signed with
+// another key than the version this Pinky comes with, other than the old
+// public one (companionPublicKeyBody): a build from elsewhere, such as one
+// built from the source. Android updates an app only with a version signed
+// with the same key. companionReinstallDeletes follows, and a Reinstall
+// button, which asks to confirm.
+func CompanionSignedElsewhereBody() string { return In(i18n.Locale()).CompanionSignedElsewhereBody() }
+
+// CompanionSignedElsewhereBody says "Pinky on this phone is signed with another key, as builds from the source are, so Android can't update it to the vers…"
+// in the language of msgs.
+//
+// The Pinky on the phone card, when the installed app is signed with
+// another key than the version this Pinky comes with, other than the old
+// public one (companionPublicKeyBody): a build from elsewhere, such as one
+// built from the source. Android updates an app only with a version signed
+// with the same key. companionReinstallDeletes follows, and a Reinstall
+// button, which asks to confirm.
+func (msgs Messages) CompanionSignedElsewhereBody() string {
+	return Catalog.Format(msgs.locale, "companionSignedElsewhereBody", nil)
 }
 
 // CompanionStillWaiting says "Still waiting for the phone. Look for a prompt on its screen."
@@ -32801,36 +33131,6 @@ func (msgs Messages) UpdateCompanionNeedsYou() string {
 	return Catalog.Format(msgs.locale, "updateCompanionNeedsYou", nil)
 }
 
-// UpdateCompanionReplacedToast says "Reinstalled Pinky on {phone}. This deleted the app's data, such as its saved API keys, scheduled tasks and Activity."
-// in the language the app shows.
-//
-// A toast after Pinky replaced Pinky on the phone on a phone, by itself or
-// when the person chose Update: the installed one was signed with another
-// key (such as the public one of builds until 2026-11-08) and Android
-// cannot update it, so Pinky uninstalled it and installed its own.
-// Uninstalling deleted all of the app's data on the phone, which nothing
-// brings back: the API keys saved for its AI models, its scheduled tasks,
-// its Activity (the tasks it ran), its Memory and its settings. Name these
-// as the app on the phone does.
-func UpdateCompanionReplacedToast(phone string) string {
-	return In(i18n.Locale()).UpdateCompanionReplacedToast(phone)
-}
-
-// UpdateCompanionReplacedToast says "Reinstalled Pinky on {phone}. This deleted the app's data, such as its saved API keys, scheduled tasks and Activity."
-// in the language of msgs.
-//
-// A toast after Pinky replaced Pinky on the phone on a phone, by itself or
-// when the person chose Update: the installed one was signed with another
-// key (such as the public one of builds until 2026-11-08) and Android
-// cannot update it, so Pinky uninstalled it and installed its own.
-// Uninstalling deleted all of the app's data on the phone, which nothing
-// brings back: the API keys saved for its AI models, its scheduled tasks,
-// its Activity (the tasks it ran), its Memory and its settings. Name these
-// as the app on the phone does.
-func (msgs Messages) UpdateCompanionReplacedToast(phone string) string {
-	return Catalog.Format(msgs.locale, "updateCompanionReplacedToast", map[string]any{"phone": phone})
-}
-
 // UpdateCompanionToast says "Updated Pinky on {phone}"
 // in the language the app shows.
 //
@@ -33364,14 +33664,16 @@ func (msgs Messages) UpdateNewsCompanionLine(phone string, version string) strin
 // UpdateNewsCompanionReplaced says "The build on {phone} was signed with another key and could not be updated. Pinky deleted it and the app's data (saved…"
 // in the language the app shows.
 //
-// What's new, under the Pinky on the phone heading: Pinky replaced Pinky on
-// the phone on a phone, because the installed build was signed with another
-// key (such as the public one of builds until 2026-11-08) and Android
-// cannot update it. Uninstalling it deleted all of the app's data on the
-// phone, which nothing brings back: the API keys saved for its AI models,
-// its scheduled tasks, its Activity (the tasks it ran), its Memory and its
-// settings. Name these as the app on the phone does. updateNewsAt follows
-// when the time is known, so end with installing version, without a period.
+// What's new, under the Pinky on the phone heading, for an update Pinky
+// made by itself until December 2026 and still lists: Pinky replaced Pinky
+// on the phone on a phone, because the installed build was signed with
+// another key (such as the public one of builds until 2026-11-08) and
+// Android cannot update it. Uninstalling it deleted all of the app's data
+// on the phone, which nothing brings back: the API keys saved for its AI
+// models, its scheduled tasks, its Activity (the tasks it ran), its Memory
+// and its settings. Name these as the app on the phone does. updateNewsAt
+// follows when the time is known, so end with installing version, without a
+// period.
 func UpdateNewsCompanionReplaced(phone string, version string) string {
 	return In(i18n.Locale()).UpdateNewsCompanionReplaced(phone, version)
 }
@@ -33379,14 +33681,16 @@ func UpdateNewsCompanionReplaced(phone string, version string) string {
 // UpdateNewsCompanionReplaced says "The build on {phone} was signed with another key and could not be updated. Pinky deleted it and the app's data (saved…"
 // in the language of msgs.
 //
-// What's new, under the Pinky on the phone heading: Pinky replaced Pinky on
-// the phone on a phone, because the installed build was signed with another
-// key (such as the public one of builds until 2026-11-08) and Android
-// cannot update it. Uninstalling it deleted all of the app's data on the
-// phone, which nothing brings back: the API keys saved for its AI models,
-// its scheduled tasks, its Activity (the tasks it ran), its Memory and its
-// settings. Name these as the app on the phone does. updateNewsAt follows
-// when the time is known, so end with installing version, without a period.
+// What's new, under the Pinky on the phone heading, for an update Pinky
+// made by itself until December 2026 and still lists: Pinky replaced Pinky
+// on the phone on a phone, because the installed build was signed with
+// another key (such as the public one of builds until 2026-11-08) and
+// Android cannot update it. Uninstalling it deleted all of the app's data
+// on the phone, which nothing brings back: the API keys saved for its AI
+// models, its scheduled tasks, its Activity (the tasks it ran), its Memory
+// and its settings. Name these as the app on the phone does. updateNewsAt
+// follows when the time is known, so end with installing version, without a
+// period.
 func (msgs Messages) UpdateNewsCompanionReplaced(phone string, version string) string {
 	return Catalog.Format(msgs.locale, "updateNewsCompanionReplaced", map[string]any{"phone": phone, "version": version})
 }

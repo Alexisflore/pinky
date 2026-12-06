@@ -1001,11 +1001,16 @@ const (
 	// turns it on while an agent works on the phone (WorkWatcher).
 	CompanionReady    CompanionState = "ready"
 	CompanionMissing  CompanionState = "missing"  // not installed
-	CompanionOutdated CompanionState = "outdated" // installed, older than the one Pinky bundles or signed with another key
+	CompanionOutdated CompanionState = "outdated" // installed, older than the one Pinky bundles; one signed with another key is CompanionPublicKey or CompanionSignedElsewhere
 	// CompanionPublicKey: installed, but signed with the key of the builds
 	// until 2026-11-08, which is public, so anyone could sign an update of
-	// it. The bundled build, signed with Pinky's private key, replaces it.
-	// Clients treat it as CompanionOutdated and say why.
+	// it. Like any build signed with another key (CompanionSignedElsewhere)
+	// only a reinstall replaces it with the bundled build, signed with
+	// Pinky's private key, which deletes the app's data: clients urge the
+	// person to, say why, and replace it once they confirm
+	// (CompanionReplacer). Clients that do not know CompanionReplacer treat
+	// it as CompanionOutdated and say why; their InstallCompanion then
+	// fails with ErrNeedsReplace and changes nothing.
 	CompanionPublicKey CompanionState = "public_key"
 	CompanionNoAPK     CompanionState = "no_apk" // Pinky has no APK to install (a build without it)
 	// CompanionManual: installed and current, its service is off, and the
@@ -1021,6 +1026,20 @@ const (
 	// the phone. The phone's apps, banking apps among them, can see it
 	// while it is on. Clients that do not know it treat it as CompanionOn.
 	CompanionManualOn CompanionState = "manual_on"
+	// CompanionSignedElsewhere: installed, but signed with another key than
+	// the bundled build, other than the old public one (CompanionPublicKey):
+	// a build from elsewhere, such as one built from the source, or one
+	// whose key Android does not show and which refused an update in place.
+	// Android updates an app only with a build signed with the same key, so
+	// only removing it and installing the bundled build replaces it, which
+	// deletes all of the app's data on the phone: its saved API keys,
+	// scheduled tasks, Activity, Memory and settings. Pinky does that only
+	// once the person confirms it (CompanionReplacer). Clients that do not
+	// know it show what they show for a state they do not know (Pinky's
+	// own until 2026-12-06: no card, and the checkup's Update, from the
+	// check's FixUpdateCompanion); whatever they call, InstallCompanion or
+	// CompanionUpdater, fails with ErrNeedsReplace and changes nothing.
+	CompanionSignedElsewhere CompanionState = "signed_elsewhere"
 )
 
 // CompanionInstaller installs or updates the phone's companion app from the
@@ -1031,8 +1050,56 @@ type CompanionInstaller interface {
 	// InstallCompanion installs or updates it and checks that its service
 	// comes on, which it then is only while an agent works on the phone.
 	// The phone may ask the person to allow the install (Google Play
-	// Protect); the call waits for that, up to ctx.
+	// Protect); the call waits for that, up to ctx. It never removes an
+	// installed app: one signed with another key (CompanionPublicKey,
+	// CompanionSignedElsewhere, or one Android refuses to update in place)
+	// fails with ErrNeedsReplace, unchanged.
 	InstallCompanion(ctx context.Context) error
+}
+
+// ErrNeedsReplace means the installed companion app is signed with another
+// key than the bundled one, so Android does not update it in place: only
+// removing it, which deletes all of its data on the phone, and installing
+// the bundled one replaces it. Nothing was changed; the client asks the
+// person, and replaces it with CompanionReplacer once they confirm.
+var ErrNeedsReplace = errors.New("the companion app on the phone is signed with another key, so only a reinstall, which deletes its data, replaces it")
+
+// CompanionReplacer replaces an installed companion app signed with another
+// key (CompanionPublicKey, CompanionSignedElsewhere, ErrNeedsReplace) with
+// the bundled one. Clients call it only once the person confirmed that the
+// app's data on the phone will be deleted: its saved API keys, scheduled
+// tasks, Activity, Memory and settings.
+//
+// Before it removes anything, it makes sure the phone accepts the bundled
+// APK over USB: it installs it over the old app, which Android refuses only
+// after its other checks, Google Play Protect's and the phone's own rules
+// for installs over USB (Xiaomi's Install via USB) among them. Any other
+// refusal ends it with nothing removed. An app that installs over the old
+// one after all is updated in place, data and all; one that is not
+// installed is installed. Then it checks that the service comes on, as
+// InstallCompanion does. The phone may ask the person to allow the install
+// twice, before and after the removal; the call waits, up to ctx.
+type CompanionReplacer interface {
+	ReplaceCompanion(ctx context.Context) (CompanionReplace, error)
+}
+
+// CompanionReplace says what ReplaceCompanion did.
+type CompanionReplace struct {
+	// From and To are the versions before and after, as people read them:
+	// "0.1.0 (75)". From is "" when no app was installed.
+	From, To string
+	// Replaced: the old app was removed, and all of its data on the phone
+	// with it, and the bundled one installed. False when the app was
+	// updated in place, installed afresh, or left as it was (an error).
+	Replaced bool
+	// OldPublicKey: the app it removed was signed with the public key of
+	// the builds until 2026-11-08 (CompanionPublicKey).
+	OldPublicKey bool
+	// Removed: it removed the old app, and its data with it, and then the
+	// bundled one did not install (the error says why). The phone has no
+	// companion app until the person installs it: InstallCompanion, or by
+	// hand.
+	Removed bool
 }
 
 // CompanionStartError is the error InstallCompanion returns when Pinky

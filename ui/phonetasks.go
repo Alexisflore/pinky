@@ -71,7 +71,7 @@ func (a *app) phoneTasksFor(d gateway.DeviceView) bool {
 	case driver.Android:
 		switch a.companionFor(d) {
 		case driver.CompanionOn, driver.CompanionReady, driver.CompanionManualOn, driver.CompanionOff,
-			driver.CompanionManual, driver.CompanionOutdated, driver.CompanionPublicKey:
+			driver.CompanionManual, driver.CompanionOutdated, driver.CompanionPublicKey, driver.CompanionSignedElsewhere:
 			return true
 		}
 	}

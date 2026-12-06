@@ -83,6 +83,12 @@ type (
 		CompanionState(ctx context.Context, deviceID string) (driver.CompanionState, error)
 		InstallCompanion(ctx context.Context, deviceID string) error
 	}
+	// companionReplacer reinstalls a phone's companion app signed with
+	// another key, which deletes the app's data, once the person confirmed
+	// it (companionDialog).
+	companionReplacer interface {
+		ReplaceCompanion(ctx context.Context, deviceID string) (driver.CompanionReplace, error)
+	}
 	// helperInstaller installs the iPhone helper from the window, on a Mac
 	// with Xcode (helper.go).
 	helperInstaller interface {

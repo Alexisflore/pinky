@@ -2554,7 +2554,11 @@
   },
   "checkCompanionPublicKey": "Installed, but signed with an old key that is public; Pinky carries the version signed with its private key.",
   "@checkCompanionPublicKey": {
-    "description": "The checkup, Pinky on the phone: the installed app is signed with the key of the builds until 8 November 2026, which was public, so anyone could make a fake update of it; an Update button follows."
+    "description": "The checkup, Pinky on the phone: the installed app is signed with the key of the builds until 8 November 2026, which was public, so anyone could make a fake update of it. Only a reinstall replaces it, which deletes the app's data on the phone: a Reinstall button follows, which asks to confirm."
+  },
+  "checkCompanionSignedElsewhere": "Installed, but signed with another key, so only a reinstall, which deletes its data, can update it.",
+  "@checkCompanionSignedElsewhere": {
+    "description": "The checkup, Pinky on the phone: the installed app is signed with another key than the version this Pinky carries, as a build from the source is, and Android updates an app only with a version signed with the same key. Reinstalling it deletes the app's data on the phone; a Reinstall button follows, which asks to confirm."
   },
   "checkCompanionTitle": "Pinky on the phone",
   "@checkCompanionTitle": {
@@ -3248,9 +3252,13 @@
   "@companionLineOutdated": {
     "description": "Settings › Phones: a phone's line about Pinky on the phone when this Pinky comes with a newer version."
   },
-  "companionLinePublicKey": "Pinky on the phone has a security update",
+  "companionLinePublicKey": "Pinky on the phone needs a reinstall for a security fix",
   "@companionLinePublicKey": {
-    "description": "Settings › Phones: a phone's line about Pinky on the phone when the installed app is signed with the old public key and this Pinky carries the version signed with its private key."
+    "description": "Settings › Phones: a phone's line about Pinky on the phone when the installed app is signed with the old public key, which anyone could sign a fake update with, and this Pinky carries the version signed with its private key; only a reinstall, which deletes the app's data on the phone, replaces it."
+  },
+  "companionLineSignedElsewhere": "Pinky on the phone needs a reinstall to update",
+  "@companionLineSignedElsewhere": {
+    "description": "Settings › Phones: a phone's line about Pinky on the phone when the installed app is signed with another key than the version this Pinky comes with, so only a reinstall, which deletes the app's data on the phone, updates it."
   },
   "companionLineReady": "Pinky on the phone turns on only while an agent works",
   "@companionLineReady": {
@@ -3354,9 +3362,77 @@
       }
     }
   },
-  "companionPublicKeyBody": "Pinky on this phone is signed with an old key that is public, so anyone could make a fake update of it. The new version is signed with Pinky's private key: once you update, it is safe.",
+  "companionPublicKeyBody": "Pinky on this phone is signed with an old key that is public, so anyone could make a fake update of it. Reinstall it soon: the new version is signed with Pinky's private key, so it is safe.",
   "@companionPublicKeyBody": {
-    "description": "The Pinky on the phone card, when the installed app is signed with the key of the builds until 8 November 2026, which was public, and this Pinky carries the version signed with its private key: why to update soon. Shown in place of the usual update text, often on phones where the person has to click Update because the phone asks before installs over USB. Keep it plain, not alarming. The card is in a narrow side panel."
+    "description": "The Pinky on the phone card, when the installed app is signed with the key of the builds until 8 November 2026, which was public, and this Pinky carries the version signed with its private key: why to reinstall it soon. Android updates an app only with a version signed with the same key, so only a reinstall replaces it, which deletes the app's data on the phone: companionReinstallDeletes follows, and a Reinstall button, which asks to confirm. Keep it plain, not alarming. The card is in a narrow side panel."
+  },
+  "companionReinstall": "Reinstall",
+  "@companionReinstall": {
+    "description": "The Pinky on the phone card and the checkup, when the installed app is signed with another key: the button that asks to confirm reinstalling the app, and the button of that dialog (companionReinstallConfirmTitle) that reinstalls it, which deletes the app's data on the phone."
+  },
+  "companionReinstallCancel": "Cancel",
+  "@companionReinstallCancel": {
+    "description": "The dialog that confirms reinstalling Pinky on the phone: the button that closes it, changing nothing."
+  },
+  "companionReinstallConfirmMessage": "This deletes Pinky's data on the phone, which you can't undo: its saved API keys, scheduled tasks, Activity, Memory and settings. Keep the phone unlocked, and allow the install if it asks; it may ask twice.",
+  "@companionReinstallConfirmMessage": {
+    "description": "The message of the dialog that confirms reinstalling Pinky on the phone. The installed app is signed with another key, and Android updates an app only with a version signed with the same key, so Pinky removes it and installs its own. Removing it deletes all of the app's data on the phone, which nothing brings back: the API keys saved for its AI models, its scheduled tasks, its Activity (the tasks it ran), its Memory and its settings. Name these as the app on the phone does. The phone may ask the person to allow the install before and after the removal."
+  },
+  "companionReinstallConfirmTitle": "Reinstall Pinky on {phone}?",
+  "@companionReinstallConfirmTitle": {
+    "description": "The title of the dialog that confirms reinstalling Pinky on the phone, which deletes the app's data on the phone. phone is the phone's name.",
+    "placeholders": {
+      "phone": {
+        "type": "String",
+        "example": "Pixel 9"
+      }
+    }
+  },
+  "companionReinstallDeletes": "Reinstalling deletes Pinky's data on the phone: its saved API keys, scheduled tasks, Activity, Memory and settings.",
+  "@companionReinstallDeletes": {
+    "description": "The Pinky on the phone card and the checkup, when the installed app is signed with another key, which only a reinstall replaces: what the reinstall deletes. Name these as the app on the phone does."
+  },
+  "companionReinstallLabel": "Reinstall Pinky on {name}",
+  "@companionReinstallLabel": {
+    "description": "The accessibility label of the Reinstall button of the Pinky on the phone card. name is the phone's name.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "Pixel 9"
+      }
+    }
+  },
+  "companionReinstallRefusedUSB": "This phone refused an install over USB, so Pinky leaves the reinstall to you: remove Pinky from the phone, then install the APK on it by hand.",
+  "@companionReinstallRefusedUSB": {
+    "description": "The Pinky on the phone card and the checkup, when the installed app is signed with another key and the phone refused to install the app over USB (Xiaomi's Install via USB, say): the new version might not install once the old one is gone, so Pinky does not reinstall it, and the person does it on the phone. Links to the APK and to the README's steps for installing it by hand follow."
+  },
+  "companionReinstallTitle": "Reinstall Pinky on the phone",
+  "@companionReinstallTitle": {
+    "description": "The title of the Pinky on the phone card when the installed app is signed with another key, which only a reinstall replaces."
+  },
+  "companionRemovedBody": "To reinstall it, Pinky removed the old version, which deleted its data (saved API keys, scheduled tasks, Activity, Memory and settings), and then the new version didn't install. Install it here, or by hand.",
+  "@companionRemovedBody": {
+    "description": "The Pinky on the phone card after Pinky removed the app to reinstall it, which deleted all of its data on the phone, and the new version then did not install. Name the data as the app on the phone does. Why the install failed follows, then the Install button and links to the APK and to the README's steps for installing it by hand."
+  },
+  "companionRemovedTitle": "Pinky was removed from the phone",
+  "@companionRemovedTitle": {
+    "description": "The title of the Pinky on the phone card after Pinky removed the app to reinstall it, and the new version then did not install: the phone has no Pinky now."
+  },
+  "companionReplacedBody": "This deleted its data on the phone: saved API keys, scheduled tasks, Activity, Memory and settings.",
+  "@companionReplacedBody": {
+    "description": "The card on a phone's page after Pinky reinstalled Pinky on the phone, as the person confirmed: removing the old version deleted all of the app's data on the phone, which nothing brings back. Name these as the app on the phone does."
+  },
+  "companionReplacedDismiss": "Got it",
+  "@companionReplacedDismiss": {
+    "description": "The button of the card that says Pinky on the phone was reinstalled: it closes the card."
+  },
+  "companionReplacedTitle": "Pinky on the phone was reinstalled",
+  "@companionReplacedTitle": {
+    "description": "The title of the card on a phone's page after Pinky reinstalled Pinky on the phone, as the person confirmed. It stays until the person closes it."
+  },
+  "companionSignedElsewhereBody": "Pinky on this phone is signed with another key, as builds from the source are, so Android can't update it to the version this Pinky comes with. Only a reinstall replaces it.",
+  "@companionSignedElsewhereBody": {
+    "description": "The Pinky on the phone card, when the installed app is signed with another key than the version this Pinky comes with, other than the old public one (companionPublicKeyBody): a build from elsewhere, such as one built from the source. Android updates an app only with a version signed with the same key. companionReinstallDeletes follows, and a Reinstall button, which asks to confirm."
   },
   "companionStillWaiting": "Still waiting for the phone. Look for a prompt on its screen.",
   "@companionStillWaiting": {
@@ -12064,16 +12140,6 @@
   "@updateCompanionNeedsYou": {
     "description": "The Pinky on the phone card: the phone asks the person before installs, so Pinky cannot update it by itself."
   },
-  "updateCompanionReplacedToast": "Reinstalled Pinky on {phone}. This deleted the app's data, such as its saved API keys, scheduled tasks and Activity.",
-  "@updateCompanionReplacedToast": {
-    "description": "A toast after Pinky replaced Pinky on the phone on a phone, by itself or when the person chose Update: the installed one was signed with another key (such as the public one of builds until 2026-11-08) and Android cannot update it, so Pinky uninstalled it and installed its own. Uninstalling deleted all of the app's data on the phone, which nothing brings back: the API keys saved for its AI models, its scheduled tasks, its Activity (the tasks it ran), its Memory and its settings. Name these as the app on the phone does.",
-    "placeholders": {
-      "phone": {
-        "type": "String",
-        "example": "Pixel 9"
-      }
-    }
-  },
   "updateCompanionToast": "Updated Pinky on {phone}",
   "@updateCompanionToast": {
     "description": "A toast after Pinky updated Pinky on the phone on a phone by itself.",
@@ -12296,7 +12362,7 @@
   },
   "updateNewsCompanionReplaced": "The build on {phone} was signed with another key and could not be updated. Pinky deleted it and the app's data (saved API keys, scheduled tasks, Activity, Memory and settings), then installed {version}",
   "@updateNewsCompanionReplaced": {
-    "description": "What's new, under the Pinky on the phone heading: Pinky replaced Pinky on the phone on a phone, because the installed build was signed with another key (such as the public one of builds until 2026-11-08) and Android cannot update it. Uninstalling it deleted all of the app's data on the phone, which nothing brings back: the API keys saved for its AI models, its scheduled tasks, its Activity (the tasks it ran), its Memory and its settings. Name these as the app on the phone does. updateNewsAt follows when the time is known, so end with installing version, without a period.",
+    "description": "What's new, under the Pinky on the phone heading, for an update Pinky made by itself until December 2026 and still lists: Pinky replaced Pinky on the phone on a phone, because the installed build was signed with another key (such as the public one of builds until 2026-11-08) and Android cannot update it. Uninstalling it deleted all of the app's data on the phone, which nothing brings back: the API keys saved for its AI models, its scheduled tasks, its Activity (the tasks it ran), its Memory and its settings. Name these as the app on the phone does. updateNewsAt follows when the time is known, so end with installing version, without a period.",
     "placeholders": {
       "phone": {
         "type": "String",

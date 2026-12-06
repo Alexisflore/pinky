@@ -684,6 +684,8 @@ func (a *app) news(all bool) (title, line, md string, show bool) {
 		b.WriteString("### " + locales.UpdateNewsCompanionHeading() + "\n")
 		for _, ch := range st.Changes {
 			line := locales.UpdateNewsCompanionLine(ch.Device, ch.To)
+			// Until 2026-12-06 an update replaced a build signed with
+			// another key by itself, which update.json may still list.
 			if ch.Kind == "companion-replaced" {
 				line = locales.UpdateNewsCompanionReplaced(ch.Device, ch.To)
 			}
@@ -977,7 +979,10 @@ func (a *app) companionTick(now time.Time) {
 		if a.refusedUSB(id) {
 			continue
 		}
-		if cs := a.comp.state[id]; cs != driver.CompanionOutdated && cs != driver.CompanionPublicKey || !a.phoneFree(d, now) {
+		// Only an older build: one signed with another key only a
+		// reinstall replaces, which deletes the app's data, so the person
+		// decides on the phone's card (companionCard).
+		if a.comp.state[id] != driver.CompanionOutdated || !a.phoneFree(d, now) {
 			continue
 		}
 		a.updateCompanion(cu, d, ca)
@@ -1032,20 +1037,20 @@ func (a *app) updateCompanion(cu companionUpdater, d gateway.DeviceView, ca *com
 				// card offers their Update too.
 				log.Printf("pinky: update the companion on %s to %s: %v; leaving it to the person", name, res.To, err)
 				a.noteRefused(id, name, false, apk, build)
+			case errors.Is(err, driver.ErrNeedsReplace):
+				// Signed with another key, though Android did not show it
+				// before: the phone's card now asks the person to reinstall
+				// it (signed_elsewhere), which Pinky never does by itself.
+				log.Printf("pinky: update the companion on %s: %v; leaving it to the person", name, err)
+				ca.failedAt = time.Now()
 			case err != nil:
 				log.Printf("pinky: update the companion on %s: %v", name, err)
 				ca.failedAt = time.Now()
 			case res.Updated:
-				log.Printf("pinky: updated the companion on %s: %s -> %s (replaced: %v)", name, res.From, res.To, res.Replaced)
-				kind, toast := "companion", locales.UpdateCompanionToast(name)
-				if res.Replaced {
-					// It was signed with another key: the person should know
-					// why their phone's app was reinstalled.
-					kind, toast = "companion-replaced", locales.UpdateCompanionReplacedToast(name)
-				}
-				a.toasts = append(a.toasts, toast)
+				log.Printf("pinky: updated the companion on %s: %s -> %s", name, res.From, res.To)
+				a.toasts = append(a.toasts, locales.UpdateCompanionToast(name))
 				a.opt.Updates.Change(func(st *update.State) {
-					st.Changes = append(st.Changes, update.Change{Kind: kind, Device: name, From: res.From, To: res.To, At: time.Now()})
+					st.Changes = append(st.Changes, update.Change{Kind: "companion", Device: name, From: res.From, To: res.To, At: time.Now()})
 				})
 			}
 		})

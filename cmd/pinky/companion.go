@@ -30,12 +30,17 @@ func bundledCompanion() (string, int, error) {
 
 // companionUsage is what `pinky companion -h` prints, and what a command
 // line the command cannot use ends with.
-const companionUsage = `Usage: pinkyctl companion install [phone id or name]
+const companionUsage = `Usage: pinkyctl companion install [-replace] [phone id or name]
 
 Installs or updates Pinky on an Android phone, Pinky's app for Android
 phones, which reads the screen much faster than uiautomator. Pinky never
 installs it on its own; with Update automatically on, the app updates an
 installed one while the phone is free.
+
+Android can't update a build signed with another key, such as one built
+from the source. -replace removes it, which deletes its data on the phone
+(saved API keys, scheduled tasks, Activity, Memory and settings), and
+installs this one, once the phone took this one over USB.
 `
 
 // companionUsageError ends `pinky companion` with the exit status of a
@@ -49,10 +54,12 @@ func companionUsageError(why string) error {
 	return &exitError{code: 2}
 }
 
-// runCompanion is `pinky companion install [phone]`: it installs or updates
-// Pinky on the phone, which reads the screen much faster than uiautomator.
-// Pinky never installs it on its own; with Update automatically on, the app
-// updates an installed one while the phone is free (docs/notes/updates.md).
+// runCompanion is `pinky companion install [-replace] [phone]`: it installs
+// or updates Pinky on the phone, which reads the screen much faster than
+// uiautomator. Pinky never installs it on its own; with Update
+// automatically on, the app updates an installed one while the phone is
+// free (docs/notes/updates.md). A build signed with another key it replaces
+// only with -replace, as removing it deletes the app's data on the phone.
 func runCompanion(args []string) error {
 	if len(args) > 0 {
 		switch args[0] {
@@ -69,6 +76,7 @@ func runCompanion(args []string) error {
 	}
 	fs := flag.NewFlagSet("pinky companion install", flag.ContinueOnError)
 	fs.Usage = func() { fmt.Fprint(fs.Output(), companionUsage) }
+	replace := fs.Bool("replace", false, "remove a build signed with another key, and its data on the phone, and install this one")
 	if err := fs.Parse(args[1:]); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return err
@@ -99,17 +107,35 @@ func runCompanion(args []string) error {
 	}
 	defer dev.Close()
 	fmt.Printf("Installing %s on %s. If the phone asks whether to scan or allow the app (Google Play Protect), answer on the phone.\n", apk, info.Name)
-	res, err := dev.SetUpCompanion(ctx, false)
-	if err != nil {
-		return err
-	}
-	switch {
-	case !res.Installed:
-		fmt.Printf("%s already has this build of Pinky, and its service comes on.\n", info.Name)
-	case res.Replaced:
-		fmt.Printf("Replaced Pinky on %s, which was signed with another key, and checked that its service comes on.\n", info.Name)
-	default:
-		fmt.Printf("Installed Pinky on %s and checked that its service comes on.\n", info.Name)
+	if *replace {
+		res, err := dev.ReplaceCompanion(ctx)
+		if res.Removed {
+			fmt.Printf("Removed Pinky from %s, and its data with it, and then this build did not install: run this again, or install the APK on the phone by hand.\n", info.Name)
+		}
+		if err != nil {
+			return err
+		}
+		switch {
+		case res.Replaced:
+			fmt.Printf("Replaced Pinky on %s, which was signed with another key, which deleted its data on the phone, and checked that its service comes on.\n", info.Name)
+		case res.To == res.From:
+			fmt.Printf("%s already has this build of Pinky, and its service comes on.\n", info.Name)
+		default:
+			fmt.Printf("Installed Pinky on %s and checked that its service comes on.\n", info.Name)
+		}
+	} else {
+		res, err := dev.SetUpCompanion(ctx, false)
+		if errors.Is(err, driver.ErrNeedsReplace) {
+			return fmt.Errorf("%w; run it again with -replace to remove it, which deletes its data on the phone, and install this one", err)
+		}
+		if err != nil {
+			return err
+		}
+		if res.Installed {
+			fmt.Printf("Installed Pinky on %s and checked that its service comes on.\n", info.Name)
+		} else {
+			fmt.Printf("%s already has this build of Pinky, and its service comes on.\n", info.Name)
+		}
 	}
 	fmt.Println("Pinky turns the service on only while an agent works on the phone, and off again afterwards.")
 	return nil

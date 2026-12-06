@@ -47,6 +47,13 @@ type quietPhone struct {
 	wmu        map[net.Conn]*sync.Mutex // serializes writes to a connection
 	downUntil  time.Time                // the app's process is starting again (restart)
 	refused    int                      // connections closed at once, with the app not running
+
+	// afterUninstall is what the first pm install with the app gone says
+	// instead of Success.
+	afterUninstall string
+	checks         string   // what the phone's install checks print (installAsks); "" for none
+	ops            []string // what the package manager did, in order: "checks", "install: <answer>", "uninstall"
+
 	// reply answers a request instead of the defaults when it returns a
 	// result or an error.
 	reply func(req map[string]any) (any, *companion.Error)
@@ -240,8 +247,13 @@ func (p *quietPhone) Shell(_ context.Context, cmd string) (string, error) {
 	case cmd == "pm uninstall "+p.app.Package:
 		p.installed = false
 		p.uninstalls++
+		p.ops = append(p.ops, "uninstall")
 		return "Success\n", nil
 	case strings.HasPrefix(cmd, "if pm path com.google.android.gms"):
+		p.ops = append(p.ops, "checks")
+		if p.checks != "" {
+			return p.checks, nil
+		}
 		return "gms=0\nadb=null\nverifier=null\n", nil
 	default:
 		return "", fmt.Errorf("quietPhone: unexpected shell %q", cmd)
@@ -268,17 +280,35 @@ func (p *quietPhone) Install(_ context.Context, apk string) error {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.installErr != "" {
-		msg := p.installErr
-		p.installErr = ""
+	refuse := func(msg string) error {
+		p.ops = append(p.ops, "install: "+msg)
 		return errors.New("android: install: " + msg)
 	}
-	if p.installed && p.signer != v.Signer {
-		return errors.New("android: install: Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE: signatures do not match]")
+	switch {
+	case p.installErr != "":
+		msg := p.installErr
+		p.installErr = ""
+		return refuse(msg)
+	case !p.installed && p.afterUninstall != "":
+		msg := p.afterUninstall
+		p.afterUninstall = ""
+		return refuse(msg)
+	case p.installed && p.signer != v.Signer:
+		return refuse(incompatibleRefusal)
 	}
 	p.app, p.installed, p.code, p.signer = app, true, v.Code, v.Signer
 	p.installs++
+	p.ops = append(p.ops, "install: Success")
 	return nil
+}
+
+// incompatibleRefusal is what pm install says over a build signed with
+// another key.
+const incompatibleRefusal = "Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE: signatures do not match]"
+
+// opsSoFar is what the phone's package manager did so far.
+func (p *quietPhone) opsSoFar() []string {
+	return get(p, func() []string { return slices.Clone(p.ops) })
 }
 
 // get reads one of the phone's fields under its lock.
@@ -509,7 +539,13 @@ func (r refusingRunner) Shell(ctx context.Context, cmd string) (string, error) {
 	return r.quietPhone.Shell(ctx, cmd)
 }
 
-func TestUpdateCompanionReplacesTheOldPublicKey(t *testing.T) {
+// TestReplaceCompanionTheOldPublicKey: neither the automatic update nor
+// Install removes a build signed with the old public key, as that deletes
+// the app's data; they leave it as it is, with driver.ErrNeedsReplace.
+// Once the person confirms, ReplaceCompanion installs over it first, and
+// removes it only when the phone refuses the new build for its key alone;
+// it keeps the person's other accessibility services.
+func TestReplaceCompanionTheOldPublicKey(t *testing.T) {
 	cert, err := os.ReadFile("companion/testdata/old-public-signer.der")
 	if err != nil {
 		t.Fatal(err)
@@ -534,24 +570,43 @@ func TestUpdateCompanionReplacesTheOldPublicKey(t *testing.T) {
 		t.Fatalf("state = %q, %v; want public_key", st, err)
 	}
 	res, err := d.UpdateCompanion(ctx)
+	if !errors.Is(err, driver.ErrNeedsReplace) || res.Updated || res.Replaced || res.From != "2026.1108.384 (384)" || res.To != res.From {
+		t.Fatalf("UpdateCompanion = %+v, %v; want ErrNeedsReplace with nothing done", res, err)
+	}
+	if err := d.InstallCompanion(ctx); !errors.Is(err, driver.ErrNeedsReplace) {
+		t.Fatalf("InstallCompanion = %v; want ErrNeedsReplace", err)
+	}
+	if ops := p.opsSoFar(); len(ops) != 0 {
+		t.Fatalf("the phone did %q before the person confirmed", ops)
+	}
+	if setting := get(p, func() string { return p.setting }); setting != mika+":"+companion.Release.Component() {
+		t.Fatalf("setting = %q before the person confirmed", setting)
+	}
+
+	// The person confirms the reinstall, with nobody working on the phone.
+	d.AgentWorking(false)
+	r, err := d.ReplaceCompanion(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !res.Updated || !res.Replaced || !res.OldPublicKey || res.ServiceOn {
-		t.Errorf("result = %+v", res)
+	if !r.Replaced || !r.OldPublicKey || r.Removed || r.From != "2026.1108.384 (384)" || r.To != "2026.1108.9 (480)" {
+		t.Errorf("result = %+v", r)
 	}
-	p.mu.Lock()
-	signer, uninstalls, installs, setting := p.signer, p.uninstalls, p.installs, p.setting
-	p.mu.Unlock()
-	if signer != newSigner || uninstalls != 1 || installs != 1 {
-		t.Errorf("signer %s after %d uninstalls and %d installs", signer, uninstalls, installs)
+	want := []string{"checks", "install: " + incompatibleRefusal, "uninstall", "install: Success"}
+	if ops := p.opsSoFar(); !slices.Equal(ops, want) {
+		t.Errorf("the phone did %q, want %q", ops, want)
 	}
-	// The person's other service is kept, and Pinky's is off until a task.
-	if setting != mika {
+	if signer := get(p, func() string { return p.signer }); signer != newSigner {
+		t.Errorf("signer %s after the reinstall, want %s", signer, newSigner)
+	}
+	// It came on to check, and goes off again with no agent working; the
+	// person's other service is kept.
+	waitFor(t, "the service is off after the check", func() bool { return !p.listed() && !d.companionInUse() })
+	if setting := get(p, func() string { return p.setting }); setting != mika {
 		t.Errorf("setting = %q, want %q", setting, mika)
 	}
 	if st, _ := d.CompanionState(ctx); st != driver.CompanionReady {
-		t.Errorf("state after the update = %q, want ready", st)
+		t.Errorf("state after the reinstall = %q, want ready", st)
 	}
 	// The next task finds the new build.
 	d.AgentWorking(true)
@@ -563,17 +618,26 @@ func TestUpdateCompanionReplacesTheOldPublicKey(t *testing.T) {
 	if res, err := d.UpdateCompanion(ctx); err != nil || res.Updated {
 		t.Errorf("second update = %+v, %v", res, err)
 	}
+	if r, err := d.ReplaceCompanion(ctx); err != nil || r.Replaced || r.To != r.From {
+		t.Errorf("second reinstall = %+v, %v", r, err)
+	}
+	if ops := p.opsSoFar(); len(ops) != len(want) {
+		t.Errorf("the phone did %q, want only %q", ops, want)
+	}
 }
 
 func TestCompanionStateOtherKey(t *testing.T) {
-	// Signed with some other key than the public one: replaced the same
-	// way, but nothing to say about a public key.
+	// Signed with some other key than the public one, newer even: only a
+	// reinstall replaces it, with nothing to say about a public key.
 	apk := companiontest.APK(t, companion.Release.Package, "2026.1108.12", 500, []byte("release"))
 	p := newQuietPhone(t)
 	p.code, p.signer = 510, "1f2e3d4c"
 	d, _ := quietDevice(t, p, apk)
-	if st, err := d.CompanionState(context.Background()); err != nil || st != driver.CompanionOutdated {
-		t.Errorf("state = %q, %v; want outdated", st, err)
+	if st, err := d.CompanionState(context.Background()); err != nil || st != driver.CompanionSignedElsewhere {
+		t.Errorf("state = %q, %v; want signed_elsewhere", st, err)
+	}
+	if c := d.checkCompanion(context.Background()); c.Status != driver.CheckWarn || c.Fix != driver.FixUpdateCompanion || !strings.Contains(c.Detail, "deletes the app's data") {
+		t.Errorf("checkup = %+v", c)
 	}
 	// The same key and a newer build: nothing to do.
 	p2 := newQuietPhone(t)
@@ -584,33 +648,168 @@ func TestCompanionStateOtherKey(t *testing.T) {
 	}
 }
 
-func TestUpdateCompanionReplacesAnUnknownKey(t *testing.T) {
-	// dumpsys printed no signer: the install's refusal tells.
+// TestUpdateCompanionLeavesAnUnknownKey: where dumpsys printed no signer,
+// the install's refusal tells that the build is signed with another key.
+// The update leaves it as it is, the state says so from then on, and
+// neither the next update nor Install tries again; the person's reinstall
+// replaces it.
+func TestUpdateCompanionLeavesAnUnknownKey(t *testing.T) {
 	apk := companiontest.APK(t, companion.Release.Package, "2026.1108.9", 480, []byte("release"))
 	p := newQuietPhone(t)
 	p.code, p.signer = 300, ""
 	d, _ := quietDevice(t, p, apk)
-	res, err := d.UpdateCompanion(context.Background())
-	if err != nil || !res.Replaced || res.OldPublicKey {
-		t.Errorf("result = %+v, %v", res, err)
+	d.AgentWorking(false)
+	ctx := context.Background()
+	if st, err := d.CompanionState(ctx); err != nil || st != driver.CompanionOutdated {
+		t.Fatalf("state = %q, %v; want outdated", st, err)
+	}
+	res, err := d.UpdateCompanion(ctx)
+	if !errors.Is(err, driver.ErrNeedsReplace) || !strings.Contains(err.Error(), "INSTALL_FAILED_UPDATE_INCOMPATIBLE") ||
+		res.Updated || res.Replaced || res.To != res.From {
+		t.Fatalf("UpdateCompanion = %+v, %v; want ErrNeedsReplace with nothing done", res, err)
+	}
+	if st, err := d.CompanionState(ctx); err != nil || st != driver.CompanionSignedElsewhere {
+		t.Errorf("state after the refusal = %q, %v; want signed_elsewhere", st, err)
+	}
+	if _, err := d.UpdateCompanion(ctx); !errors.Is(err, driver.ErrNeedsReplace) {
+		t.Errorf("second UpdateCompanion = %v; want ErrNeedsReplace", err)
+	}
+	if err := d.InstallCompanion(ctx); !errors.Is(err, driver.ErrNeedsReplace) {
+		t.Errorf("InstallCompanion = %v; want ErrNeedsReplace", err)
+	}
+	want := []string{"checks", "install: " + incompatibleRefusal}
+	if ops := p.opsSoFar(); !slices.Equal(ops, want) {
+		t.Errorf("the phone did %q, want %q", ops, want)
+	}
+
+	r, err := d.ReplaceCompanion(ctx)
+	if err != nil || !r.Replaced || r.OldPublicKey || r.Removed || r.To != "2026.1108.9 (480)" {
+		t.Fatalf("ReplaceCompanion = %+v, %v", r, err)
+	}
+	waitFor(t, "the service is off after the check", func() bool { return !d.companionInUse() })
+	if st, err := d.CompanionState(ctx); err != nil || st != driver.CompanionReady {
+		t.Errorf("state after the reinstall = %q, %v; want ready", st, err)
 	}
 }
 
-func TestSetUpCompanionReplacesAndTurnsOff(t *testing.T) {
+// TestSetUpCompanionLeavesAnotherKey: Install, from the app or `pinky
+// companion install`, never removes a build signed with another key, with
+// force neither.
+func TestSetUpCompanionLeavesAnotherKey(t *testing.T) {
 	apk := companiontest.APK(t, companion.Release.Package, "2026.1108.9", 480, []byte("release"))
 	p := newQuietPhone(t)
 	p.code, p.signer = 384, companion.OldPublicSigner
 	d, _ := quietDevice(t, p, apk)
+	for _, force := range []bool{false, true} {
+		res, err := d.SetUpCompanion(context.Background(), force)
+		if !errors.Is(err, driver.ErrNeedsReplace) || res.Installed || res.Replaced || res.Removed {
+			t.Errorf("SetUpCompanion(force %v) = %+v, %v; want ErrNeedsReplace with nothing done", force, res, err)
+		}
+	}
+	if ops := p.opsSoFar(); len(ops) != 0 {
+		t.Errorf("the phone did %q", ops)
+	}
+}
+
+// TestReplaceCompanionRefusedBeforeRemoving: the install over the old build
+// goes first, as Android refuses it for the key only after its other checks
+// (Google Play Protect's, the phone's rules for installs over USB). When the
+// phone refuses for another reason, nothing is removed and the app keeps its
+// data.
+func TestReplaceCompanionRefusedBeforeRemoving(t *testing.T) {
+	for _, c := range []struct{ name, checks, refusal, log string }{
+		{"over USB", "", "Failure [INSTALL_FAILED_USER_RESTRICTED: Install canceled by user]", ""},
+		{"Play Protect", "gms=1\nadb=null\nverifier=null\n", "Failure [INSTALL_FAILED_VERIFICATION_FAILURE]",
+			"android: phone: Google Play Protect checks installs over USB on this phone; the phone may ask the person to allow the install, before Pinky removes anything"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			apk := companiontest.APK(t, companion.Release.Package, "2026.1108.9", 480, []byte("release"))
+			p := newQuietPhone(t)
+			p.code, p.signer = 384, companion.OldPublicSigner
+			p.checks, p.installErr = c.checks, c.refusal
+			d, logs := quietDevice(t, p, apk)
+			ctx := context.Background()
+			r, err := d.ReplaceCompanion(ctx)
+			if err == nil || !strings.Contains(err.Error(), c.refusal) || errors.Is(err, driver.ErrNeedsReplace) {
+				t.Fatalf("ReplaceCompanion = %+v, %v; want the phone's refusal", r, err)
+			}
+			if r.Replaced || r.Removed || r.From != "2026.1108.384 (384)" || r.To != r.From {
+				t.Errorf("result = %+v", r)
+			}
+			if ops, want := p.opsSoFar(), []string{"checks", "install: " + c.refusal}; !slices.Equal(ops, want) {
+				t.Errorf("the phone did %q, want %q", ops, want)
+			}
+			if st, err := d.CompanionState(ctx); err != nil || st != driver.CompanionPublicKey {
+				t.Errorf("state after the refusal = %q, %v; want public_key", st, err)
+			}
+			if c.log != "" && !slices.Contains(logs(), c.log) {
+				t.Errorf("logs = %q, want %q", logs(), c.log)
+			}
+		})
+	}
+}
+
+// TestReplaceCompanionRemovedWhenTheInstallFails: when the new build does
+// not install once the old one is gone, the result says that the app was
+// removed, its data with it; Install puts the new build on afterwards.
+func TestReplaceCompanionRemovedWhenTheInstallFails(t *testing.T) {
+	apk := companiontest.APK(t, companion.Release.Package, "2026.1108.9", 480, []byte("release"))
+	p := newQuietPhone(t)
+	p.code, p.signer = 384, companion.OldPublicSigner
+	p.afterUninstall = "Failure [INSTALL_FAILED_INSUFFICIENT_STORAGE]"
+	d, _ := quietDevice(t, p, apk)
 	d.AgentWorking(false)
-	res, err := d.SetUpCompanion(context.Background(), false)
-	if err != nil {
-		t.Fatal(err)
+	ctx := context.Background()
+	r, err := d.ReplaceCompanion(ctx)
+	if err == nil || !strings.Contains(err.Error(), "INSTALL_FAILED_INSUFFICIENT_STORAGE") {
+		t.Fatalf("ReplaceCompanion = %+v, %v; want the failed install", r, err)
 	}
-	if !res.Installed || !res.Replaced {
-		t.Errorf("result = %+v", res)
+	if !r.Removed || r.Replaced || r.From != "2026.1108.384 (384)" || r.To != "" {
+		t.Errorf("result = %+v", r)
 	}
-	// It came on to check, and goes off again with no agent working.
-	waitFor(t, "the service is off after the check", func() bool { return !p.listed() && !d.companionInUse() })
+	want := []string{"checks", "install: " + incompatibleRefusal, "uninstall", "install: " + "Failure [INSTALL_FAILED_INSUFFICIENT_STORAGE]"}
+	if ops := p.opsSoFar(); !slices.Equal(ops, want) {
+		t.Errorf("the phone did %q, want %q", ops, want)
+	}
+	if st, err := d.CompanionState(ctx); err != nil || st != driver.CompanionMissing {
+		t.Errorf("state = %q, %v; want missing", st, err)
+	}
+	if err := d.InstallCompanion(ctx); err != nil {
+		t.Fatalf("InstallCompanion afterwards: %v", err)
+	}
+	waitFor(t, "the service is off after the check", func() bool { return !d.companionInUse() })
+	if st, err := d.CompanionState(ctx); err != nil || st != driver.CompanionReady {
+		t.Errorf("state after the install = %q, %v; want ready", st, err)
+	}
+}
+
+// TestReplaceCompanionUpdatesInPlace: a build Android updates in place is
+// updated, keeping the app's data, and a phone without the app gets it, as
+// with Install.
+func TestReplaceCompanionUpdatesInPlace(t *testing.T) {
+	release := []byte("release")
+	apk := companiontest.APK(t, companion.Release.Package, "2026.1108.9", 480, release)
+	for _, c := range []struct {
+		name      string
+		installed bool
+		from      string
+	}{
+		{"older build", true, "2026.1108.400 (400)"},
+		{"no app", false, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			p := newQuietPhone(t)
+			p.installed, p.code, p.signer = c.installed, 400, companion.SignerName(release)
+			d, _ := quietDevice(t, p, apk)
+			r, err := d.ReplaceCompanion(context.Background())
+			if err != nil || r.Replaced || r.Removed || r.From != c.from || r.To != "2026.1108.9 (480)" {
+				t.Errorf("ReplaceCompanion = %+v, %v", r, err)
+			}
+			if ops, want := p.opsSoFar(), []string{"install: Success"}; !slices.Equal(ops, want) {
+				t.Errorf("the phone did %q, want %q", ops, want)
+			}
+		})
+	}
 }
 
 func TestDevelopmentBuildIsItsOwnApp(t *testing.T) {
