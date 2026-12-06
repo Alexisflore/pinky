@@ -2,7 +2,7 @@
 
 What changed for people in each release of Pinky, newest first. A version is the release's date in Asia/Shanghai and that day's count: 2026.1107.2 is the second release of 7 November 2026. Notes wait under "Unreleased" until the next release takes them; see [docs/RELEASING.md](docs/RELEASING.md).
 
-## Unreleased
+## 2026.1206.13 (2026-12-06)
 
 - Unlocking an Android phone from the computer right after it restarts now works on the first try, instead of failing once. Thanks @demystify0137 for reporting and fixing it.
 - When Unlock without asking is on and an Android phone has just restarted, Pinky now leaves that first unlock to you, with the unlock card in Needs you, and Unlock without asking stays on for the locks after it instead of ending.
