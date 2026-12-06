@@ -5,6 +5,12 @@ What changed for people in each release of Pinky, newest first. A version is the
 ## Unreleased
 
 - An iPad that waits on Wi-Fi to be unlocked is now told to unlock “the iPad” instead of “the iPhone”, in its status line in English, in `pinky devices` and in what agents read.
+- When Pinky on your Android phone is signed with another key, so that only a reinstall can update it, Pinky on the computer no longer reinstalls it by itself: the phone's page says why and which of the app's data a reinstall deletes (saved API keys, scheduled tasks, Activity, Memory and settings), and Reinstall asks you first. `pinky companion install` reinstalls it only with `-replace`. For a copy signed with the old public key, the page also says why to reinstall it soon. Thanks @LumenYoung for reporting it.
+- On a phone that reports the app's signature in an unusual form, as Android previews may, Pinky on the phone is no longer taken for a copy signed with another key: Pinky on the computer reads the app's certificate on the phone and updates it in place, keeping its data.
+- Before removing the old copy, Pinky now checks that the phone takes the new one, and it no longer offers the reinstall on a phone that refused installs over USB. If the new copy still doesn't install, the phone's page says that Pinky was removed from the phone with its data, and how to install it again.
+- When your phone has a newer Pinky signed with another key, such as one built from newer source, Pinky on the computer offers no reinstall and removes nothing. The phone's page, its Checkup and `pinky companion install` say how to switch to the one Pinky carries: uninstall Pinky on the phone, then click Install.
+- After a reinstall, the note that the app's data was deleted now stays on the phone's page until you close it, and a Reinstall that turns out to update Pinky on the phone in place says that its data was kept.
+- pinky.log now records every install, update and reinstall of Pinky on an Android phone, automatic ones and `pinky companion install` included: what was there before, what Pinky carries, what happened (with the phone's refusal code) and how long it took.
 
 ## 2026.1206.7 (2026-12-06)
 
