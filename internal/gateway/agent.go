@@ -2084,7 +2084,9 @@ func (s *Session) RequestApproval(ctx context.Context, req ApprovalRequest) *Res
 }
 
 // Handoff implements phone_handoff: the agent waits until the person hands
-// control back, with their note.
+// control back, with their note. A new handoff on a background display
+// first moves the apps open there to the phone's own screen, where the
+// person can reach them (moveForHandoff).
 func (s *Session) Handoff(ctx context.Context, req HandoffRequest) *Result {
 	reason := strings.TrimSpace(req.Reason)
 	if reason == "" {
@@ -2141,6 +2143,9 @@ func (s *Session) Handoff(ctx context.Context, req HandoffRequest) *Result {
 		}
 	}
 	var info approval.Info
+	// moved is what this call's handoff did with the apps on the background
+	// display (moveForHandoff), for its results.
+	moved := ""
 	if id == "" {
 		// Unlocking from the computer answers a handoff opened on a locked
 		// phone only when unlocking is all it asks for.
@@ -2154,11 +2159,21 @@ func (s *Session) Handoff(ctx context.Context, req HandoffRequest) *Result {
 				return g.unlockedHandoffResult(ctx, l, r)
 			}
 		}
+		if !endsOnUnlock && !waiting {
+			// The person can reach only what is on the phone's own screen.
+			var res *Result
+			if moved, res = g.moveForHandoff(ctx, l); res != nil {
+				return g.finish(l, res)
+			}
+		}
 		info = g.approvals.Open(approval.Request{Kind: approval.KindHandoff, Binding: b, Rule: "Handoff",
 			Title: reason, Detail: fmt.Sprintf("%s · %s", s.agent.Name, l.task.title), Agent: s.agent.Name,
 			TaskID: l.task.id, DeviceName: l.dev.name(), App: g.appName(l.dev), Timeout: g.opt.HandoffTimeout})
 		g.mu.Lock()
 		g.quietLocked(l.dev, quietHandoff, true)
+		if moved != "" {
+			l.movedFor, l.movedNote = info.ID, moved
+		}
 		if endsOnUnlock {
 			l.unlockHandoffs = append(l.unlockHandoffs, info.ID)
 		}
@@ -2185,12 +2200,33 @@ func (s *Session) Handoff(ctx context.Context, req HandoffRequest) *Result {
 	} else {
 		info, _ = g.approvals.Get(id)
 	}
+	// The agent hears what opening the handoff did with the apps on the
+	// background display in the result of the call that opened it, and
+	// again in the handoff's last one, whichever call gets that: handed
+	// back, declined, timed out or withdrawn. finish adds bgNote.
+	tell := func(last bool) {
+		note := moved
+		if last {
+			if n := g.takeMovedNote(l, info.ID); note == "" {
+				note = n
+			}
+		}
+		if note != "" {
+			g.mu.Lock()
+			l.bgNote = joinNote(l.bgNote, note)
+			g.mu.Unlock()
+		}
+	}
 	out, err := g.waitApproval(ctx, l, info.ID, info, req.Progress)
 	if errors.Is(err, errTaken) {
 		return g.finish(l, takenResult(info.ID))
 	}
 	if err != nil {
-		return g.finish(l, g.cancelled(l, info.ID))
+		res := g.finish(l, g.cancelled(l, info.ID))
+		// The agent may never read a cancelled call's result: its next one
+		// says where the apps are.
+		tell(true)
+		return res
 	}
 	if out.State != approval.Open {
 		// The handoff ended; a takeover during it keeps the phone quiet.
@@ -2200,12 +2236,15 @@ func (s *Session) Handoff(ctx context.Context, req HandoffRequest) *Result {
 	}
 	switch {
 	case out.State == approval.Open:
+		tell(false)
 		return g.finish(l, g.pendingResult(l, info))
 	case out.State == approval.Withdrawn:
 		g.closeStep(info.ID, string(StatusDenied), 0)
+		tell(true)
 		return g.finish(l, g.withdrawnResult(l, out))
 	}
 	g.recordDecision(info, out)
+	tell(true)
 	if out.Decision == approval.Deny {
 		g.closeStep(info.ID, string(StatusDenied), out.Waited)
 		return g.finish(l, &Result{Status: StatusDenied, Note: denyNote(out), Message: "The person declined the handoff."})

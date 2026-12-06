@@ -307,6 +307,11 @@ type lease struct {
 	// during the task (driver.Ender): the first is replaced, after another
 	// the task moves to the phone's own screen.
 	bgLost int
+	// movedFor is the handoff whose opening moved the apps on the
+	// background display to the phone's own screen, or tried to, and
+	// movedNote what the agent hears of it, again in the handoff's last
+	// result (moveForHandoff).
+	movedFor, movedNote string
 	// filesGranted is set when the person allowed copying files to the
 	// phone for the rest of the task.
 	filesGranted bool

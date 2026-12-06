@@ -86,6 +86,10 @@ type Background struct {
 	launch     launchTarget
 	launchedAt time.Time
 	nudges     int
+	// nudging is held through a nudge, and by MoveAppsToMain as it ends
+	// them: a nudge would start the app on the display again after its
+	// task moved away.
+	nudging sync.Mutex
 	// shared: the display is in the main display's group and follows its
 	// power (Android 17), and Pinky keeps the phone awake and dark while
 	// it is open (dark.go); false where it has a group of its own.
@@ -744,6 +748,12 @@ func (b *Background) sinceLaunch() time.Duration {
 // found no app on the display, and it is time for one. t is the read's
 // tree, nil when the display was not tracked.
 func (b *Background) nudge(ctx context.Context, t *companion.Tree) {
+	// One at a time; while another read nudges, or the apps move to the
+	// main display, there is nothing to add.
+	if !b.nudging.TryLock() {
+		return
+	}
+	defer b.nudging.Unlock()
 	b.mu.Lock()
 	since := time.Since(b.launchedAt)
 	step, target := b.nudges, b.launch
@@ -852,6 +862,82 @@ func (b *Background) returnTheirs() {
 		}
 		b.d.cfg.logf("android: %s: moved the person's task %d back to the main display", b.d.info.ID, r.id)
 	}
+}
+
+// MoveAppsToMain implements driver.AppMover with the shell command
+// returnTheirs uses. `cmd activity stack list` lists each display's root
+// tasks from the top one down (RootWindowContainer.getAllRootTaskInfos
+// walks them top to bottom; Android 11's getAllStackInfos does the same),
+// and a root task moved to the main display lands on top of it, so they
+// move from the bottom one up and the one in front ends up in front. A
+// move that Android refuses can still print nothing (Task.reparent only
+// logs a task that cannot run on the main display), so the tasks are
+// listed again to see which moved.
+//
+// A read that finds the display empty afterwards must not start the app
+// there again (nudge), so the nudges of the last launch end first; one
+// under way finishes before the tasks are listed, and what it started
+// moves too.
+func (b *Background) MoveAppsToMain(ctx context.Context) (int, error) {
+	b.nudging.Lock()
+	b.mu.Lock()
+	b.nudges = 2 // as if both were sent; the next launch starts over
+	b.mu.Unlock()
+	b.nudging.Unlock()
+	roots, err := b.d.rootTasks(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("android: listing the apps on display %d: %w", b.display, err)
+	}
+	var ids []int // top first
+	for _, r := range roots {
+		if r.display == b.display {
+			ids = append(ids, r.id)
+		}
+	}
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	for _, id := range slices.Backward(ids) {
+		out, err := b.d.client.Shell(ctx, b.d.info.ID, fmt.Sprintf("cmd activity display move-stack %d 0", id))
+		if err != nil {
+			// The listing below says what moved before the phone stopped
+			// answering, or fails too.
+			b.d.cfg.logf("android: %s: moving task %d to the main display: %v", b.d.info.ID, id, err)
+			break
+		}
+		if len(bytes.TrimSpace(out)) > 0 {
+			b.d.cfg.logf("android: %s: moving task %d to the main display: %s", b.d.info.ID, id, firstLine(out))
+		}
+	}
+	after, err := b.d.rootTasks(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("android: listing the apps after moving them off display %d: %w", b.display, err)
+	}
+	where := make(map[int]int, len(after))
+	for _, r := range after {
+		where[r.id] = r.display
+	}
+	moved := 0
+	var left []int
+	for _, id := range ids {
+		switch disp, ok := where[id]; {
+		case !ok:
+			// It closed meanwhile: nothing of it is left on the display.
+		case disp == b.display:
+			left = append(left, id)
+		default:
+			moved++
+		}
+	}
+	if len(left) > 0 && left[0] == ids[0] {
+		return moved, fmt.Errorf("android: the app in front (task %d) stayed on display %d", ids[0], b.display)
+	}
+	if len(left) > 0 {
+		b.d.cfg.logf("android: %s: tasks %v stayed on display %d and close with it; %d moved to the main display", b.d.info.ID, left, b.display, moved)
+	} else {
+		b.d.cfg.logf("android: %s: moved %d tasks from display %d to the main display", b.d.info.ID, moved, b.display)
+	}
+	return moved, nil
 }
 
 // Apps implements driver.Device.
@@ -1059,5 +1145,6 @@ var (
 	_ driver.Settler      = (*Background)(nil)
 	_ driver.Files        = (*Background)(nil)
 	_ driver.Ender        = (*Background)(nil)
+	_ driver.AppMover     = (*Background)(nil)
 	_ driver.Backgrounder = (*Device)(nil)
 )

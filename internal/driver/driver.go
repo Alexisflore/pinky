@@ -959,6 +959,22 @@ type Ender interface {
 	Ended() error
 }
 
+// AppMover is a background display's Device, as Backgrounder.OpenBackground
+// returns it, that can move the apps open on it to the phone's main screen.
+// The gateway does so when an agent hands the phone to the person
+// (phone_handoff): nothing on a background display is within their reach,
+// as the phone itself does not show it and its mirror takes no input.
+type AppMover interface {
+	// MoveAppsToMain moves every app open on the display to the main
+	// screen, on top of what is open there, in the order they had: the app
+	// in front of the display ends up in front of the main screen. It
+	// returns how many moved. Its error is nil unless the apps could not
+	// be listed, or the app in front is still on the display afterwards;
+	// an app behind it that did not move stays on the display and closes
+	// with it. With no app open it moves nothing and returns 0.
+	MoveAppsToMain(ctx context.Context) (moved int, err error)
+}
+
 // LinkOpener is a Device that opens links: web addresses and app links
 // (deep links) such as myapp://item/42. The gateway asks LinkApp which app
 // opens a link and judges that app by the rules; OpenLink then opens the
