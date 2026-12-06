@@ -36,6 +36,9 @@ type fakePhone struct {
 	// error and changes nothing, as vivo's OriginOS 6 does with
 	// enabled_accessibility_services (issue #94).
 	ignoreWrites bool
+	// userLocked reports RUNNING_LOCKED for `am get-started-user-state 0`,
+	// as an FBE phone does after a reboot before its first unlock.
+	userLocked bool
 	// deaf closes every connection at once, even while Pinky's service is
 	// listed: a service that never starts.
 	deaf bool
@@ -220,6 +223,11 @@ func (p *fakePhone) Shell(_ context.Context, cmd string) (string, error) {
 	p.shell = append(p.shell, cmd)
 	f := strings.Fields(cmd)
 	switch {
+	case cmd == "am get-started-user-state 0":
+		if p.userLocked {
+			return "RUNNING_LOCKED\n", nil
+		}
+		return "RUNNING_UNLOCKED\n", nil
 	case len(f) == 4 && f[0] == "settings" && f[1] == "get" && f[2] == "secure":
 		v, ok := p.settings[f[3]]
 		if !ok {
