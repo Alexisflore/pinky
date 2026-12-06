@@ -129,11 +129,12 @@ func wantCounts(t *testing.T, c *Client, want map[string]int64, words ...string)
 // TestCountsCompanionInstalls: installs and reinstalls of the companion app
 // the person asks for count by what they did, through a real gateway. An app
 // signed with another key counts apart from other failures, a newer one
-// apart from one that only a reinstall replaces, and a reinstall by whether
-// it deleted the app's data (also where the new app's service then did not
-// come on), kept it, or removed the app and installed nothing. Each passes
-// its result and error on as they were, and no counter holds a version, a
-// key, Android's error or the phone.
+// apart from one that only a reinstall replaces, and so does an install the
+// phone refused over USB; a reinstall counts by whether it deleted the app's
+// data (also where the new app's service then did not come on), kept it, or
+// removed the app and installed nothing. Each passes its result and error
+// on as they were, and no counter holds a version, a key, Android's error
+// or the phone.
 func TestCountsCompanionInstalls(t *testing.T) {
 	s := &companionScript{}
 	_, wg, c := companionGateway(t, s)
@@ -144,6 +145,7 @@ func TestCountsCompanionInstalls(t *testing.T) {
 		fmt.Errorf("android: the installed companion is signed with key ab12cd34: %w", driver.ErrNeedsReplace),
 		fmt.Errorf("android: the installed companion 2026.1108.510 (510) is newer than the bundled 2026.1206.1 (480): %w", driver.ErrNewerElsewhere),
 		errors.New("android: install: Failure [INSTALL_FAILED_USER_RESTRICTED: Install canceled by user]"),
+		errors.New("android: install: Failure [INSTALL_FAILED_INSUFFICIENT_STORAGE]"),
 	} {
 		s.set(err, driver.CompanionReplace{}, nil)
 		if got := wg.InstallCompanion(ctx, "pixel"); got != err {
@@ -151,7 +153,7 @@ func TestCountsCompanionInstalls(t *testing.T) {
 		}
 	}
 
-	refused := errors.New("android: install: Failure [INSTALL_FAILED_VERIFICATION_FAILURE]")
+	unverified := errors.New("android: install: Failure [INSTALL_FAILED_VERIFICATION_FAILURE]")
 	for _, r := range []struct {
 		res driver.CompanionReplace
 		err error
@@ -172,7 +174,10 @@ func TestCountsCompanionInstalls(t *testing.T) {
 		{driver.CompanionReplace{From: "2026.1101.1 (75)", Removed: true}, errors.New("android: install: Failure [INSTALL_FAILED_INSUFFICIENT_STORAGE]")},
 		{driver.CompanionReplace{From: "2026.1108.510 (510)", To: "2026.1108.510 (510)"},
 			fmt.Errorf("android: the installed companion is newer than the bundled one: %w", driver.ErrNewerElsewhere)},
-		{driver.CompanionReplace{From: "2026.1101.1 (75)", To: "2026.1101.1 (75)"}, refused},
+		{driver.CompanionReplace{From: "2026.1101.1 (75)", To: "2026.1101.1 (75)"}, unverified},
+		// The phone refused the check's install over USB: nothing removed.
+		{driver.CompanionReplace{From: "2026.1101.1 (75)", To: "2026.1101.1 (75)"},
+			errors.New("android: install: Failure [INSTALL_FAILED_USER_RESTRICTED: Install canceled by user]")},
 		{driver.CompanionReplace{From: "2026.1101.1 (75)", To: "2026.1101.1 (75)"}, context.DeadlineExceeded},
 	} {
 		s.set(nil, r.res, r.err)
@@ -187,10 +192,10 @@ func TestCountsCompanionInstalls(t *testing.T) {
 
 	wantCounts(t, c, map[string]int64{
 		"companion.installed": 1, "companion.install.needs_replace": 1,
-		"companion.install.newer_elsewhere": 1, "companion.install.failed": 1,
+		"companion.install.newer_elsewhere": 1, "companion.install.refused": 1, "companion.install.failed": 1,
 		"companion.replaced": 3, "companion.replace.in_place": 2, "companion.replace.installed": 1,
-		"companion.replace.removed": 1, "companion.replace.newer_elsewhere": 1, "companion.replace.failed": 2,
-		"companion.replace.timeout": 1, "companion.replace.not_found": 1,
+		"companion.replace.removed": 1, "companion.replace.newer_elsewhere": 1, "companion.replace.refused": 1,
+		"companion.replace.failed": 2, "companion.replace.timeout": 1, "companion.replace.not_found": 1,
 	}, "pixel", "2026", "480", "ab12", "install_failed", "verification", "storage", "restricted", "service", "unlock")
 	// A newer app signed with another key, which nothing replaces, never
 	// counts as one that only a reinstall replaces.
@@ -201,11 +206,12 @@ func TestCountsCompanionInstalls(t *testing.T) {
 
 // TestCountsCompanionUpdates: the client's automatic updates of the
 // companion app count by what they did, through a real gateway: updated in
-// place, or by why not, with a phone that would ask its owner, an agent
-// holding the phone and an app signed with another key apart from other
-// failures. One that found the app up to date did nothing and counts as
-// nothing. Each passes its result and error on as they were, and no
-// counter holds a version, a key, Android's error or the phone.
+// place, or by why not, with a phone that would ask its owner, one that
+// refused the install over USB, an agent holding the phone and an app
+// signed with another key apart from other failures. One that found the
+// app up to date did nothing and counts as nothing. Each passes its result
+// and error on as they were, and no counter holds a version, a key,
+// Android's error or the phone.
 func TestCountsCompanionUpdates(t *testing.T) {
 	s := &companionScript{}
 	g, wg, c := companionGateway(t, s)
@@ -235,6 +241,8 @@ func TestCountsCompanionUpdates(t *testing.T) {
 			fmt.Errorf("android: the installed companion is newer than the bundled one and signed with key ab12cd34: %w", driver.ErrNewerElsewhere)},
 		{driver.CompanionUpdate{From: "2026.1101.1 (75)", To: "2026.1206.1 (480)"},
 			errors.New("android: install: Failure [INSTALL_FAILED_USER_RESTRICTED: Install canceled by user]")},
+		{driver.CompanionUpdate{From: "2026.1101.1 (75)", To: "2026.1206.1 (480)"},
+			errors.New("android: install: Failure [INSTALL_FAILED_INSUFFICIENT_STORAGE]")},
 		{driver.CompanionUpdate{From: "2026.1101.1 (75)", To: "2026.1206.1 (480)"}, context.DeadlineExceeded},
 	} {
 		s.setUpdate(u.res, u.err)
@@ -257,7 +265,7 @@ func TestCountsCompanionUpdates(t *testing.T) {
 
 	wantCounts(t, c, map[string]int64{
 		"companion.updated": 2, "companion.update.needs_person": 1, "companion.update.needs_replace": 1,
-		"companion.update.newer_elsewhere": 1, "companion.update.failed": 1, "companion.update.timeout": 1,
-		"companion.update.in_use": 1, "companion.update.not_found": 1,
-	}, "pixel", "nope", "2026", "480", "ab12", "install_failed", "restricted", "protect", "usb", "lunch", "claude")
+		"companion.update.newer_elsewhere": 1, "companion.update.refused": 1, "companion.update.failed": 1,
+		"companion.update.timeout": 1, "companion.update.in_use": 1, "companion.update.not_found": 1,
+	}, "pixel", "nope", "2026", "480", "ab12", "install_failed", "restricted", "storage", "protect", "usb", "lunch", "claude")
 }

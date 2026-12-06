@@ -295,6 +295,14 @@ func errorName(err error) string {
 	case errors.Is(err, gateway.ErrPhoneInUse):
 		return "in_use"
 	}
+	// An install the phone refused over USB, as a Xiaomi phone does with
+	// Install via USB off and another phone where nobody allowed it on its
+	// screen, counts apart from other failures by Android's code for it, as
+	// the client tells it apart (ui.refusedOverUSB) to leave that build to
+	// the person.
+	if strings.Contains(err.Error(), "INSTALL_FAILED_USER_RESTRICTED") {
+		return "refused"
+	}
 	if strings.Contains(strings.ToLower(err.Error()), "timeout") {
 		return "timeout"
 	}
