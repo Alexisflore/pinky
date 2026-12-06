@@ -15,38 +15,56 @@ import (
 // bundled companion APK over an older installed build, as `pm install -r`
 // does, without asking anyone. A build signed with another key, such as
 // one signed with the public key every build had until 2026-11-08, cannot
-// be updated in place: it is turned off, uninstalled (Pinky's own package
-// only, and all of the app's data with it, see replaceCompanion) and
-// replaced. Either way the service is off afterwards, as after any task:
-// Pinky turns it on while an agent works on the phone, and the person may
-// be using the phone now. An update in place leaves it on where the end
-// of a task would: Pinky on the phone keeps it on (on-phone mode), another
-// client uses it, or the person turned it on on a phone where only they
-// can (manual). It refuses with driver.ErrNeedsPerson when the phone would
-// show a dialog (Google Play Protect checks adb installs), and does
-// nothing while the driver has the service on.
-func (d *Device) UpdateCompanion(ctx context.Context) (driver.CompanionUpdate, error) {
-	var res driver.CompanionUpdate
+// be updated in place: it is left as it is, with driver.ErrNeedsReplace,
+// before anything happens when the certificate of its APK on the phone
+// shows the key (checkSigner), else once the install refuses it
+// (refusedInPlace). Only a reinstall the person
+// confirms replaces it (ReplaceCompanion), as that deletes the app's data;
+// one that is newer than the bundled build too is left with
+// driver.ErrNewerElsewhere, which not even that replaces (newerElsewhere).
+// The service is off afterwards, as after any task: Pinky turns it on
+// while an agent works on the phone, and the person may be using the phone
+// now. It stays on where the end of a task would leave it on: Pinky on the
+// phone keeps it on (on-phone mode), another client uses it, or the person
+// turned it on on a phone where only they can (manual). It refuses with
+// driver.ErrNeedsPerson when the phone would show a dialog (Google Play
+// Protect checks adb installs), and does nothing while the driver has the
+// service on. pinky.log gets a line about what it did (logCompanionRun).
+func (d *Device) UpdateCompanion(ctx context.Context) (res driver.CompanionUpdate, err error) {
+	run := &companionRun{path: "automatic update", start: time.Now()}
+	defer func() { d.logCompanionRun(run, updateOutcome(res, err)) }()
 	c := d.newCompanion()
 	defer c.Close()
-	before, installed, err := c.InstalledVersion(ctx)
+	b, installed, err := c.InstalledPackage(ctx)
 	if err != nil {
 		return res, wrapErr(err)
 	}
+	run.read, run.installed, run.before = true, installed, b
 	if !installed {
 		return res, fmt.Errorf("the companion app is not installed: %w", driver.ErrUnsupported)
 	}
 	apk, err := FindCompanionAPK()
 	if err != nil {
+		run.apkErr = err
 		return res, fmt.Errorf("%w: %w", err, driver.ErrUnsupported)
 	}
 	_, bundled, err := apkVersion(apk)
 	if err != nil {
+		run.apkErr = err
 		return res, err
 	}
+	run.bundled = bundled
+	before, chk := d.checkSigner(ctx, c, b, bundled)
+	run.check = chk
 	res.From, res.To = versionLine(before), versionLine(bundled)
-	replace := before.SignedElsewhere(bundled)
-	if !replace && (before.Code <= 0 || before.Code >= bundled.Code) {
+	if d.signedElsewhere(before, bundled) {
+		res.To = res.From
+		if d.newerElsewhere(before, bundled) {
+			return res, fmt.Errorf("android: the installed companion is newer than the bundled one and signed with %s: %w", signerLine(before.Signer), driver.ErrNewerElsewhere)
+		}
+		return res, fmt.Errorf("android: the installed companion is signed with %s: %w", signerLine(before.Signer), driver.ErrNeedsReplace)
+	}
+	if before.Code <= 0 || before.Code >= bundled.Code {
 		res.To = res.From
 		res.ServiceOn, _ = c.Enabled(ctx)
 		return res, nil
@@ -61,22 +79,18 @@ func (d *Device) UpdateCompanion(ctx context.Context) (driver.CompanionUpdate, e
 	// link to it first, so its reads fall back cleanly, and look at the
 	// app afresh afterwards.
 	d.companionOff("updating the app")
-	if !replace {
-		err = c.Install(ctx, apk)
-		replace = err != nil && strings.Contains(err.Error(), "INSTALL_FAILED_UPDATE_INCOMPATIBLE")
-		if err != nil && !replace {
-			return res, wrapErr(err)
+	if err := c.Install(ctx, apk); err != nil {
+		if incompatible(err) {
+			// Signed with another key that Android did not show: the
+			// app is as it was, and its card asks the person now.
+			d.noteRefusedInPlace(before, bundled)
+			res.To = res.From
+			return res, fmt.Errorf("%w: %w", err, driver.ErrNeedsReplace)
 		}
-	}
-	if replace {
-		d.cfg.logf("android: %s: the installed companion is signed with %s; replacing it", d.info.ID, signerLine(before.Signer))
-		if err := d.replaceCompanion(ctx, c, apk); err != nil {
-			return res, err
-		}
-		res.Replaced = true
-		res.OldPublicKey = before.Signer == companion.OldPublicSigner
+		return res, wrapErr(err)
 	}
 	res.Updated = true
+	d.forgetSigner()
 	k := &d.comp
 	k.mu.Lock()
 	k.checked = false
@@ -106,7 +120,6 @@ func (d *Device) UpdateCompanion(ctx context.Context) (driver.CompanionUpdate, e
 			res.ServiceOn = true
 		}
 	}
-	d.cfg.logf("android: %s: updated the companion %s -> %s (replaced: %v)", d.info.ID, res.From, res.To, res.Replaced)
 	return res, nil
 }
 

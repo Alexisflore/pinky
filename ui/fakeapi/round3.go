@@ -218,10 +218,18 @@ func (a *API) CompanionState(ctx context.Context, deviceID string) (driver.Compa
 }
 
 // InstallCompanion installs the fake companion app, taking a few seconds
-// as a real install with the phone's prompt does.
+// as a real install with the phone's prompt does. One signed with another
+// key it leaves as it is (SetCompanionSignedElsewhere).
 func (a *API) InstallCompanion(ctx context.Context, deviceID string) error {
-	if _, err := a.CompanionState(ctx, deviceID); err != nil {
+	cs, err := a.CompanionState(ctx, deviceID)
+	if err != nil {
 		return err
+	}
+	switch cs {
+	case driver.CompanionPublicKey, driver.CompanionSignedElsewhere:
+		return errSignedElsewhere
+	case driver.CompanionNewerElsewhere:
+		return errNewerElsewhere
 	}
 	select {
 	case <-ctx.Done():
@@ -235,10 +243,16 @@ func (a *API) InstallCompanion(ctx context.Context, deviceID string) error {
 		a.mu.Unlock()
 		return err
 	}
+	if d != nil && d.replace {
+		err := d.refuseInPlace()
+		a.mu.Unlock()
+		a.emit(gateway.Event{Kind: gateway.EventDevices, DeviceID: deviceID})
+		return err
+	}
 	if d != nil {
 		// Its service is off again after the check: Pinky turns it on only
 		// while an agent works.
-		d.companion, d.signedElsewhere = driver.CompanionReady, false
+		d.companion = driver.CompanionReady
 		a.installs = append(a.installs, deviceID)
 	}
 	a.mu.Unlock()

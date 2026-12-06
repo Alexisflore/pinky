@@ -109,8 +109,10 @@ func companionCheck(cs driver.CompanionState) driver.Check {
 		c.Status, c.Fix = driver.CheckFail, driver.FixTurnOnCompanionByHand
 	case driver.CompanionMissing:
 		c.Status, c.Fix = driver.CheckFail, driver.FixInstallCompanion
-	case driver.CompanionOutdated, driver.CompanionPublicKey:
+	case driver.CompanionOutdated, driver.CompanionPublicKey, driver.CompanionSignedElsewhere:
 		c.Status, c.Fix = driver.CheckWarn, driver.FixUpdateCompanion
+	case driver.CompanionNewerElsewhere:
+		c.Status, c.Fix = driver.CheckWarn, driver.FixReinstallCompanionByHand
 	default:
 		c.Status = driver.CheckSkip
 	}

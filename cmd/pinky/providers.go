@@ -121,7 +121,8 @@ func newAndroidProvider(log *slog.Logger) (driver.Provider, error) {
 			log.Debug(fmt.Sprintf(format, args...), "platform", "android")
 		},
 		// What the driver did to the adb server (it stopped one of
-		// Pinky's that could not reach the network) belongs in the log.
+		// Pinky's that could not reach the network), and what each install,
+		// update and reinstall of Pinky on the phone did, belong in the log.
 		Infof: func(format string, args ...any) {
 			log.Info(fmt.Sprintf(format, args...), "platform", "android")
 		},
