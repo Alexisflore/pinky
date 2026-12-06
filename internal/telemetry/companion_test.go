@@ -70,9 +70,10 @@ func (p companionProvider) Open(ctx context.Context, id string) (driver.Device, 
 // the person asks for count by what they did, through a real gateway. An app
 // signed with another key counts apart from other failures, a newer one
 // apart from one that only a reinstall replaces, and a reinstall by whether
-// it deleted the app's data, kept it, or removed the app and installed
-// nothing. Each passes its result and error on as they were, and no counter
-// holds a version, a key, Android's error or the phone.
+// it deleted the app's data (also where the new app's service then did not
+// come on), kept it, or removed the app and installed nothing. Each passes
+// its result and error on as they were, and no counter holds a version, a
+// key, Android's error or the phone.
 func TestCountsCompanionInstalls(t *testing.T) {
 	s := &companionScript{}
 	prov := companionProvider{Provider: demo.NewProvider(driver.Android, demo.NewDevice("pixel", "Pixel 9", driver.Android)), s: s}
@@ -112,6 +113,14 @@ func TestCountsCompanionInstalls(t *testing.T) {
 	}{
 		{driver.CompanionReplace{From: "2026.1101.1 (75)", To: "2026.1206.1 (480)", Replaced: true}, nil},
 		{driver.CompanionReplace{From: "2026.1101.1 (75)", To: "2026.1206.1 (480)", Replaced: true, OldPublicKey: true}, nil},
+		// Replaced, and then the new app's service did not come on: its
+		// data is gone all the same.
+		{driver.CompanionReplace{From: "2026.1101.1 (75)", To: "2026.1206.1 (480)", Replaced: true},
+			&driver.CompanionStartError{Reason: driver.CompanionStartNotUnlocked, Detail: "the phone was not unlocked since it started"}},
+		// In place, and then its service did not come on: nothing was
+		// removed, so it counts as a failure.
+		{driver.CompanionReplace{From: "2026.1101.1 (75)", To: "2026.1206.1 (480)"},
+			&driver.CompanionStartError{Detail: "no answer within 10s"}},
 		{driver.CompanionReplace{From: "2026.1101.1 (75)", To: "2026.1206.1 (480)"}, nil},  // in place after all
 		{driver.CompanionReplace{From: "2026.1206.1 (480)", To: "2026.1206.1 (480)"}, nil}, // up to date
 		{driver.CompanionReplace{To: "2026.1206.1 (480)"}, nil},                            // none was installed
@@ -135,8 +144,8 @@ func TestCountsCompanionInstalls(t *testing.T) {
 	want := map[string]int64{
 		"companion.installed": 1, "companion.install.needs_replace": 1,
 		"companion.install.newer_elsewhere": 1, "companion.install.failed": 1,
-		"companion.replaced": 2, "companion.replace.in_place": 2, "companion.replace.installed": 1,
-		"companion.replace.removed": 1, "companion.replace.newer_elsewhere": 1, "companion.replace.failed": 1,
+		"companion.replaced": 3, "companion.replace.in_place": 2, "companion.replace.installed": 1,
+		"companion.replace.removed": 1, "companion.replace.newer_elsewhere": 1, "companion.replace.failed": 2,
 		"companion.replace.timeout": 1, "companion.replace.not_found": 1,
 	}
 	for k, n := range want {
@@ -148,7 +157,7 @@ func TestCountsCompanionInstalls(t *testing.T) {
 		t.Errorf("counted %v, want only %v", got, want)
 	}
 	for k := range got {
-		for _, w := range []string{"pixel", "2026", "480", "ab12", "install_failed", "verification", "storage", "restricted"} {
+		for _, w := range []string{"pixel", "2026", "480", "ab12", "install_failed", "verification", "storage", "restricted", "service", "unlock"} {
 			if strings.Contains(k, w) {
 				t.Errorf("a counter holds %q: %s", w, k)
 			}

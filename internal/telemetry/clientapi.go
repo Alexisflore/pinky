@@ -140,19 +140,22 @@ func (g *Gateway) ReplaceCompanion(ctx context.Context, deviceID string) (driver
 }
 
 // replaceResult names what a reinstall of the companion app did, for
-// counting: it replaced the app, deleting its data; removed it, and the new
-// one did not install; failed, removing nothing, by the error's kind;
-// installed it where none was; or updated it in place after all, or found
-// it up to date, keeping its data. Neither the versions nor the error's
-// message are kept.
+// counting. A reinstall that deleted the app's data counts by that first,
+// whatever its error says: it removed the app, and the new one did not
+// install; or it replaced the app, also where the new one's service then
+// did not come on (a driver.CompanionStartError, say). One that removed
+// nothing failed, by the error's kind, also where only the service did not
+// come on; installed the app where none was; or updated it in place after
+// all, or found it up to date, keeping its data. Neither the versions nor
+// the error's message are kept.
 func replaceResult(res driver.CompanionReplace, err error) string {
 	switch {
 	case res.Removed:
 		return "companion.replace.removed"
-	case err != nil:
-		return Key("companion", "replace", errorName(err))
 	case res.Replaced:
 		return "companion.replaced"
+	case err != nil:
+		return Key("companion", "replace", errorName(err))
 	case res.From == "":
 		return "companion.replace.installed"
 	}

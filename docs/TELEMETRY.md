@@ -76,7 +76,7 @@ Each counter counts within the report's period. `<platform>` is `android`, `ios`
 | `person.take_over`, `.hand_back`, `.stop`, `.stop_all` | the person taking a phone over, handing it back, stopping a task, and Stop all |
 | `pairing.qr.started`, `.paired`, `.cancelled`; `pairing.code.paired` | pairing a phone over Wi-Fi, by QR code or with a code; a failure counts as `pairing.qr.<error>` or `pairing.code.<error>` |
 | `companion.installed`, `companion.install.<error>` | installing the Android companion app |
-| `companion.replaced`, `companion.replace.in_place`, `.installed`, `.removed`; `companion.replace.<error>` | reinstalling the Android companion app, once the person confirmed it: replaced (the old app's data deleted), updated in place after all or already up to date (its data kept), installed where none was, removed with the new one not installed; a reinstall that removed nothing and failed counts as `companion.replace.<error>` |
+| `companion.replaced`, `companion.replace.in_place`, `.installed`, `.removed`; `companion.replace.<error>` | reinstalling the Android companion app, once the person confirmed it: replaced (the old app's data deleted, also where the new app's service then did not come on), updated in place after all or already up to date (its data kept), installed where none was, removed with the new one not installed; a reinstall that removed nothing and failed, also where only the app's service did not come on, counts as `companion.replace.<error>` |
 | `background.turned_on`, `.turned_off` | background displays switched in Pinky |
 | `history.exported`, `history.export.<error>`, `history.wiped` | exporting activity, and deleting all of it |
 
