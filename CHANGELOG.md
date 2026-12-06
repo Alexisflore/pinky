@@ -2,6 +2,12 @@
 
 What changed for people in each release of Pinky, newest first. A version is the release's date in Asia/Shanghai and that day's count: 2026.1107.2 is the second release of 7 November 2026. Notes wait under "Unreleased" until the next release takes them; see [docs/RELEASING.md](docs/RELEASING.md).
 
+## Unreleased
+
+- If you use Pinky on your Android phone to do tasks by itself and it happens to be restarting, for example after a crash, Pinky on the computer no longer turns off its accessibility service: it now waits a few seconds for the app to answer first.
+- When you click Update on an Android phone's card while an agent works on that phone, the agent's steps now wait until the update is done instead of reaching the app while it is being replaced.
+- When Pinky on the computer has to reinstall Pinky on your Android phone because the installed app was signed with another key, its notice and What's new now say that this deleted the app's data on the phone, such as saved API keys, scheduled tasks and Activity.
+
 ## 2026.1206.5 (2026-12-06)
 
 - If you use Pinky on your Android phone to do tasks by itself, updating it from the computer no longer turns off its accessibility service, so you no longer have to turn it back on after each update. This holds for automatic updates and for Update on the phone's card. Thanks @LumenYoung for reporting it.
