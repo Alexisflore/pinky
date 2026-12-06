@@ -295,6 +295,11 @@ func (d *Device) observeWithStats(ctx context.Context, opt driver.ObserveOptions
 // Reads overlap. As with knewFront, a read changes the record only when it
 // began after the record was made or Pinky last took the app away or
 // brought it back: one that began before does not undo that when it ends.
+// Two times can be the same (on Windows the clock moves in steps of about
+// 15.6 ms), and what began at the same instant counts as after: a read, a
+// walk that found the app, the app coming to the foreground, the session
+// beginning to listen. So a tie leans toward the page being there, where a
+// wrong guess costs reads that fail, not a page scrolled back to its top.
 
 // webRead is the record of web content that reads remoteAXService fails for
 // go by (see above). The zero value is a phone not read yet: no page.
@@ -373,11 +378,11 @@ func (d *Device) mayWalk(a inspector) bool {
 		return false
 	}
 	apps, since, ok := a.events()
-	if !ok || since.After(w.at) {
+	if !ok || !since.Before(w.at) {
 		return false // the session may have missed the app coming back
 	}
 	for _, e := range apps {
-		if e.id == w.app && e.state == appForeground && e.at.After(w.at) {
+		if e.id == w.app && e.state == appForeground && !e.at.Before(w.at) {
 			return false
 		}
 	}

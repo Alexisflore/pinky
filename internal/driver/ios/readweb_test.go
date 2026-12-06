@@ -111,6 +111,16 @@ func (p *fallbackPhone) raxFailure() error {
 	return p.d.raxErr
 }
 
+// webAt is the time of the record of web content: when its read began, or
+// when Pinky last took the page's app away or brought it back. Tests place
+// what they make happen by it, not by the clock: on Windows two readings
+// of the clock in a row are often the same.
+func (p *fallbackPhone) webAt() time.Time {
+	p.d.svcMu.Lock()
+	defer p.d.svcMu.Unlock()
+	return p.d.readWeb.at
+}
+
 // TestLaunchesLeaveTheWebPage (#285): reads that remoteAXService fails for
 // went without the walk after it showed a web page, until it answered
 // again, which a heavy page can keep it from doing for good. Once Pinky
@@ -265,35 +275,36 @@ func TestHomeLeavesTheWebPage(t *testing.T) {
 // out of the foreground again: iOS reports the apps it wakes in the
 // background in the foreground too.
 func TestWebPageMayBeBack(t *testing.T) {
-	ago := func(d time.Duration) time.Time { return time.Now().Add(-d) }
+	const ms = time.Millisecond
 	for _, c := range []struct {
 		name string
-		set  func(*fakeInspector)
+		set  func(f *fakeInspector, left time.Time) // left: when Pinky took the app away
 		walk bool
 	}{
-		{"nothing since", func(*fakeInspector) {}, true},
-		{"it came to the foreground since", func(f *fakeInspector) {
-			f.apps = []axApp{{id: notesApp.ID, pid: 951, state: appForeground, at: time.Now()}}
+		{"nothing since", func(*fakeInspector, time.Time) {}, true},
+		{"it came to the foreground since", func(f *fakeInspector, left time.Time) {
+			f.apps = []axApp{{id: notesApp.ID, pid: 951, state: appForeground, at: left.Add(ms)}}
 		}, false},
-		{"it was in the foreground before", func(f *fakeInspector) {
-			f.apps = []axApp{{id: notesApp.ID, pid: 951, state: appForeground, at: ago(time.Minute)}}
+		{"it was in the foreground before", func(f *fakeInspector, left time.Time) {
+			f.apps = []axApp{{id: notesApp.ID, pid: 951, state: appForeground, at: left.Add(-ms)}}
 		}, true},
-		{"it left the foreground since", func(f *fakeInspector) {
-			f.apps = []axApp{{id: notesApp.ID, pid: 951, state: 4, at: time.Now()}}
+		{"it left the foreground since", func(f *fakeInspector, left time.Time) {
+			f.apps = []axApp{{id: notesApp.ID, pid: 951, state: 4, at: left.Add(ms)}}
 		}, true},
-		{"another app came", func(f *fakeInspector) {
-			f.apps = []axApp{{id: bankApp.ID, pid: 950, state: appForeground, at: time.Now()}}
+		{"another app came", func(f *fakeInspector, left time.Time) {
+			f.apps = []axApp{{id: bankApp.ID, pid: 950, state: appForeground, at: left.Add(ms)}}
 		}, true},
-		{"the session began to listen since", func(f *fakeInspector) { f.since = time.Now() }, false},
-		{"the session stopped listening", func(f *fakeInspector) { f.closed = true }, false},
+		{"the session began to listen since", func(f *fakeInspector, left time.Time) { f.since = left.Add(ms) }, false},
+		{"the session stopped listening", func(f *fakeInspector, _ time.Time) { f.closed = true }, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			p := webPhone(notesApp.ID)
 			if err := p.d.LaunchID(t.Context(), settingsID); err != nil {
 				t.Fatal(err)
 			}
+			left := p.webAt()
 			p.insp.mu.Lock()
-			c.set(p.insp)
+			c.set(p.insp, left)
 			p.insp.mu.Unlock()
 			if got := p.walked(t); got != c.walk {
 				t.Errorf("walked = %v, want %v", got, c.walk)
@@ -362,17 +373,59 @@ func TestUnnamedWebPageHolds(t *testing.T) {
 // began before; a read that began after does.
 func TestOverlappingReadsKeepTheLeaving(t *testing.T) {
 	p := webPhone(notesApp.ID)
-	began := time.Now()
 	if err := p.d.LaunchID(t.Context(), settingsID); err != nil {
 		t.Fatal(err)
 	}
+	left := p.webAt()
+	began := left.Add(-time.Millisecond)
 	p.d.noteReadWeb(true, notesApp.ID, began)
 	p.d.walkNamed(notesApp.ID, began)
 	if !p.walked(t) {
 		t.Fatal("a read that began before the launch undid it")
 	}
-	p.d.noteReadWeb(true, notesApp.ID, time.Now())
+	p.d.noteReadWeb(true, notesApp.ID, left.Add(time.Millisecond))
 	if p.walked(t) {
 		t.Fatal("a read on the page that began after the launch did not count")
+	}
+}
+
+// TestSameInstantKeepsTheWebPage: on Windows the clock moves in steps of
+// about 15.6 ms, so what comes right after Pinky took the page's app away
+// often bears the same time. What began at that instant counts as after
+// it: a read on the page or a walk that found the app, which brings it
+// back, and the app coming to the foreground or the session beginning to
+// listen, which say it may be back. Reads then go without the walk.
+func TestSameInstantKeepsTheWebPage(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		then func(p *fallbackPhone, left time.Time)
+	}{
+		{"the app came to the foreground", func(p *fallbackPhone, left time.Time) {
+			p.insp.mu.Lock()
+			p.insp.apps = []axApp{{id: notesApp.ID, pid: 951, state: appForeground, at: left}}
+			p.insp.mu.Unlock()
+		}},
+		{"the session began to listen", func(p *fallbackPhone, left time.Time) {
+			p.insp.mu.Lock()
+			p.insp.since = left
+			p.insp.mu.Unlock()
+		}},
+		{"a read on the page began", func(p *fallbackPhone, left time.Time) {
+			p.d.noteReadWeb(true, notesApp.ID, left)
+		}},
+		{"a walk that found the app began", func(p *fallbackPhone, left time.Time) {
+			p.d.walkNamed(notesApp.ID, left)
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			p := webPhone(notesApp.ID)
+			if err := p.d.LaunchID(t.Context(), settingsID); err != nil {
+				t.Fatal(err)
+			}
+			c.then(p, p.webAt())
+			if p.walked(t) {
+				t.Errorf("%s as the launch was booked, and a read walked", c.name)
+			}
+		})
 	}
 }
