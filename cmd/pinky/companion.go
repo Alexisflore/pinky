@@ -5,10 +5,14 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
+	"log/slog"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/DIYgod/pinky/internal/api"
 	"github.com/DIYgod/pinky/internal/driver"
 	"github.com/DIYgod/pinky/internal/driver/android"
 	"github.com/DIYgod/pinky/internal/driver/android/companion"
@@ -92,7 +96,13 @@ func runCompanion(args []string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	p := android.NewProvider(android.Config{})
+	logPath := ""
+	if dirs, err := api.DefaultDirs(); err == nil && dirs.Ensure() == nil {
+		logPath = filepath.Join(dirs.Data, "pinky.log")
+	}
+	cfg, closeLog := companionConfig(logPath, os.Stderr)
+	defer closeLog()
+	p := android.NewProvider(cfg)
 	infos, err := p.List(ctx)
 	if err != nil {
 		return err
@@ -139,6 +149,27 @@ func runCompanion(args []string) error {
 	}
 	fmt.Println("Pinky turns the service on only while an agent works on the phone, and off again afterwards.")
 	return nil
+}
+
+// companionConfig is the Android driver's configuration for `pinky
+// companion install`. What the driver keeps in the log at any level
+// (Config.Infof), such as the line about what the install, update or
+// reinstall did, goes to the app's log at logPath, pinky.log in Pinky's
+// data folder, which Send Feedback attaches, and to fallback when that
+// can't be opened. The log is appended to, never started over: the app may
+// be writing to it. closeLog closes it.
+func companionConfig(logPath string, fallback io.Writer) (cfg android.Config, closeLog func()) {
+	w, closeLog := fallback, func() {}
+	if logPath != "" {
+		if f, err := os.OpenFile(logPath, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600); err == nil {
+			w, closeLog = f, func() { _ = f.Close() }
+		}
+	}
+	log := slog.New(slog.NewTextHandler(w, nil))
+	cfg.Infof = func(format string, args ...any) {
+		log.Info(fmt.Sprintf(format, args...), "platform", "android", "command", "pinky companion install")
+	}
+	return cfg, closeLog
 }
 
 // pickAndroid finds the phone a command names, or the only one online.

@@ -1027,27 +1027,28 @@ func (a *app) updateCompanion(cu companionUpdater, d gateway.DeviceView, ca *com
 			if serr == nil {
 				a.setCompanionState(id, cs)
 			}
+			// The driver puts in pinky.log what each update did, also when
+			// it did nothing or failed; only the gateway's own refusal,
+			// before the driver, is logged here.
 			switch {
 			case errors.Is(err, driver.ErrNeedsPerson):
-				log.Printf("pinky: companion on %s: %v", name, err)
 				ca.needsYou = true
 			case refusedOverUSB(err):
 				// Trying this build again would not help: the sidebar tells
 				// the person once how to install it by hand, and the phone's
 				// card offers their Update too.
-				log.Printf("pinky: update the companion on %s to %s: %v; leaving it to the person", name, res.To, err)
 				a.noteRefused(id, name, false, apk, build)
 			case errors.Is(err, driver.ErrNeedsReplace):
 				// Signed with another key, though Android did not show it
 				// before: the phone's card now asks the person to reinstall
 				// it (signed_elsewhere), which Pinky never does by itself.
-				log.Printf("pinky: update the companion on %s: %v; leaving it to the person", name, err)
 				ca.failedAt = time.Now()
 			case err != nil:
-				log.Printf("pinky: update the companion on %s: %v", name, err)
+				if errors.Is(err, gateway.ErrPhoneInUse) {
+					log.Printf("pinky: update the companion on %s: %v", name, err)
+				}
 				ca.failedAt = time.Now()
 			case res.Updated:
-				log.Printf("pinky: updated the companion on %s: %s -> %s", name, res.From, res.To)
 				a.toasts = append(a.toasts, locales.UpdateCompanionToast(name))
 				a.opt.Updates.Change(func(st *update.State) {
 					st.Changes = append(st.Changes, update.Change{Kind: "companion", Device: name, From: res.From, To: res.To, At: time.Now()})

@@ -27,27 +27,33 @@ import (
 // turned it on on a phone where only they can (manual). It refuses with
 // driver.ErrNeedsPerson when the phone would show a dialog (Google Play
 // Protect checks adb installs), and does nothing while the driver has the
-// service on.
-func (d *Device) UpdateCompanion(ctx context.Context) (driver.CompanionUpdate, error) {
-	var res driver.CompanionUpdate
+// service on. pinky.log gets a line about what it did (logCompanionRun).
+func (d *Device) UpdateCompanion(ctx context.Context) (res driver.CompanionUpdate, err error) {
+	run := &companionRun{path: "automatic update", start: time.Now()}
+	defer func() { d.logCompanionRun(run, updateOutcome(res, err)) }()
 	c := d.newCompanion()
 	defer c.Close()
 	b, installed, err := c.InstalledPackage(ctx)
 	if err != nil {
 		return res, wrapErr(err)
 	}
+	run.read, run.installed, run.before = true, installed, b
 	if !installed {
 		return res, fmt.Errorf("the companion app is not installed: %w", driver.ErrUnsupported)
 	}
 	apk, err := FindCompanionAPK()
 	if err != nil {
+		run.apkErr = err
 		return res, fmt.Errorf("%w: %w", err, driver.ErrUnsupported)
 	}
 	_, bundled, err := apkVersion(apk)
 	if err != nil {
+		run.apkErr = err
 		return res, err
 	}
-	before, _ := d.checkSigner(ctx, c, b, bundled)
+	run.bundled = bundled
+	before, chk := d.checkSigner(ctx, c, b, bundled)
+	run.check = chk
 	res.From, res.To = versionLine(before), versionLine(bundled)
 	if d.signedElsewhere(before, bundled) {
 		res.To = res.From
@@ -73,7 +79,6 @@ func (d *Device) UpdateCompanion(ctx context.Context) (driver.CompanionUpdate, e
 			// Signed with another key that Android did not show: the
 			// app is as it was, and its card asks the person now.
 			d.noteRefusedInPlace(before, bundled)
-			d.cfg.logf("android: %s: the installed companion is signed with another key; leaving it to the person", d.info.ID)
 			res.To = res.From
 			return res, fmt.Errorf("%w: %w", err, driver.ErrNeedsReplace)
 		}
@@ -110,7 +115,6 @@ func (d *Device) UpdateCompanion(ctx context.Context) (driver.CompanionUpdate, e
 			res.ServiceOn = true
 		}
 	}
-	d.cfg.logf("android: %s: updated the companion %s -> %s", d.info.ID, res.From, res.To)
 	return res, nil
 }
 

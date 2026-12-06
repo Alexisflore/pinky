@@ -3,7 +3,6 @@ package ui
 import (
 	"context"
 	"errors"
-	"log"
 	"maps"
 	"strings"
 	"time"
@@ -328,8 +327,9 @@ func (a *app) setUpCompanion(d gateway.DeviceView, replace bool) {
 			switch {
 			case errors.Is(err, driver.ErrNeedsReplace):
 				// Signed with another key: only a reinstall, which deletes
-				// the app's data, replaces it, so the person decides.
-				log.Printf("pinky: companion on %s: %v", name, err)
+				// the app's data, replaces it, so the person decides. The
+				// driver put that in pinky.log, as it does for every
+				// install.
 				a.askReinstall(id)
 			case err != nil:
 				st.err[id] = companionError(err, a.chk.family[id], timedOut)

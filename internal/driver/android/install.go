@@ -11,6 +11,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -269,21 +270,33 @@ func (d *Device) SetUpCompanion(ctx context.Context, force bool) (CompanionInsta
 }
 
 // setUpCompanion is SetUpCompanion, and with replace ReplaceCompanion.
-func (d *Device) setUpCompanion(ctx context.Context, force, replace bool) (CompanionInstall, error) {
-	var res CompanionInstall
+// pinky.log gets a line about what it did (logCompanionRun): the person's
+// Install, Update or Reinstall, from the app or `pinky companion install`.
+func (d *Device) setUpCompanion(ctx context.Context, force, replace bool) (res CompanionInstall, err error) {
+	run := &companionRun{path: "install", start: time.Now()}
+	if replace {
+		run.path = "reinstall"
+	}
+	defer func() { d.logCompanionRun(run, setUpOutcome(run, res, err)) }()
 	c := d.newCompanion()
 	defer c.Close()
 	b, installed, err := c.InstalledPackage(ctx)
 	if err != nil {
 		return res, wrapErr(err)
 	}
+	run.read, run.installed, run.before = true, installed, b
+	if installed && !replace {
+		run.path = "update"
+	}
 	apk, apkErr := FindCompanionAPK()
 	res.APK = apk
+	run.apkErr = apkErr
 	if apkErr == nil {
-		_, res.Bundled, _ = apkVersion(apk)
+		_, res.Bundled, run.apkErr = apkVersion(apk)
 	}
+	run.bundled = res.Bundled
 	if installed {
-		res.Before, _ = d.checkSigner(ctx, c, b, res.Bundled)
+		res.Before, run.check = d.checkSigner(ctx, c, b, res.Bundled)
 	}
 	need := !installed || res.Bundled.Code > 0 && res.Before.Code < res.Bundled.Code || d.signedElsewhere(res.Before, res.Bundled)
 	if !need && force && apkErr == nil {
@@ -302,6 +315,7 @@ func (d *Device) setUpCompanion(ctx context.Context, force, replace bool) (Compa
 			return res, err
 		}
 	}
+	run.service = true
 	return res, d.tryCompanion(ctx)
 }
 
@@ -370,7 +384,9 @@ func (d *Device) installCompanionAPK(ctx context.Context, c *companion.Client, a
 		if !replace {
 			return fmt.Errorf("%w: %w", err, driver.ErrNeedsReplace)
 		}
-		d.cfg.logf("android: %s: the phone takes the companion APK but not over the installed one, signed with %s: removing that, and its data, as the person confirmed", d.info.ID, signerLine(before.Signer))
+		// In pinky.log before the uninstall, should Pinky stop while it
+		// runs: the line about the reinstall comes once it ended.
+		d.cfg.infof("android: %s: the phone takes the companion APK but not over the installed one, signed with %s: removing that, and its data, as the person confirmed", d.info.ID, signerLine(before.Signer))
 		if err := d.replaceCompanion(ctx, c, apk, res); err != nil {
 			return err
 		}
@@ -383,7 +399,6 @@ func (d *Device) installCompanionAPK(ctx context.Context, c *companion.Client, a
 	}
 	res.Installed = true
 	d.forgetSigner()
-	d.cfg.logf("android: %s: installed the companion %s (%d) (replaced: %v)", d.info.ID, res.Bundled.Name, res.Bundled.Code, res.Replaced)
 	return nil
 }
 
@@ -543,7 +558,6 @@ func (d *Device) replaceCompanion(ctx context.Context, c *companion.Client, apk 
 	}
 	if err := c.Install(ctx, apk); err != nil {
 		res.Removed = true
-		d.cfg.logf("android: %s: removed the companion, and its data with it, and the new one did not install: %v", d.info.ID, err)
 		return wrapErr(err)
 	}
 	k := &d.comp
@@ -563,6 +577,148 @@ func signerLine(s string) string {
 		return "the old public key"
 	}
 	return "key " + s
+}
+
+// companionRun is one install, update or reinstall of the companion app,
+// as far as it got, for the line pinky.log keeps about it
+// (logCompanionRun).
+type companionRun struct {
+	path      string // "install", "update" or "reinstall" (the person's), or "automatic update"
+	start     time.Time
+	read      bool // dumpsys answered
+	installed bool // and showed a build installed, before
+	before    companion.InstalledBuild
+	check     *signerCheck // the check of its certificate; nil when none was made
+	bundled   companion.Version
+	apkErr    error // why there is no bundled APK, or no version of it
+	service   bool  // the install was done or needless, and the service's check followed
+}
+
+// What an install, update or reinstall of the companion app did, as
+// pinky.log says it; ranFailed says how one failed otherwise.
+const (
+	ranInstalled   = "installed afresh"
+	ranUpdated     = "updated in place, keeping its data"
+	ranReplaced    = "replaced: removed the installed build, signed with another key, and its data with it, and installed the bundled one"
+	ranLeft        = "left as it is: signed with another key, so only a reinstall, which deletes its data, replaces it"
+	ranRemoved     = "removed the installed build, and its data with it, and the bundled one did not install"
+	ranUpToDate    = "nothing to install: the phone has this build or a newer one"
+	ranNoAPK       = "nothing installed: Pinky has no bundled build to install"
+	ranNeedsPerson = "not tried: the phone may ask the person to allow the install"
+	ranBusy        = "not tried: the driver is using the app"
+)
+
+// installCodeRE is Android's code for an install it refused, as pm prints
+// it: "Failure [INSTALL_FAILED_USER_RESTRICTED: Install canceled by user]".
+var installCodeRE = regexp.MustCompile(`\bINSTALL_[A-Z0-9_]+`)
+
+// ranFailed says how an install, update or reinstall failed: refused by
+// the phone, with Android's code for it, or another error, in its words.
+func ranFailed(err error) string {
+	if code := installCodeRE.FindString(err.Error()); code != "" {
+		return fmt.Sprintf("refused by the phone (%s): %v", code, err)
+	}
+	return fmt.Sprintf("failed: %v", err)
+}
+
+// setUpOutcome says what setUpCompanion did; err is its error, which comes
+// from the service's check once the install was done or needless.
+func setUpOutcome(run *companionRun, res CompanionInstall, err error) string {
+	var s string
+	switch {
+	case res.Removed:
+		return fmt.Sprintf("%s: %v", ranRemoved, err)
+	case res.Replaced:
+		s = ranReplaced
+	case res.Installed && !run.installed:
+		s = ranInstalled
+	case res.Installed:
+		s = ranUpdated
+	case !run.service && errors.Is(err, driver.ErrNeedsReplace):
+		return ranLeft
+	case !run.service && err != nil:
+		return ranFailed(err)
+	case run.apkErr != nil:
+		s = ranNoAPK
+	default:
+		s = ranUpToDate
+	}
+	if err != nil {
+		s += fmt.Sprintf("; its service then did not come on: %v", err)
+	}
+	return s
+}
+
+// updateOutcome says what UpdateCompanion did.
+func updateOutcome(res driver.CompanionUpdate, err error) string {
+	switch {
+	case res.Updated:
+		return ranUpdated
+	case errors.Is(err, driver.ErrNeedsReplace):
+		return ranLeft
+	case errors.Is(err, driver.ErrNeedsPerson):
+		return ranNeedsPerson
+	case errors.Is(err, errCompanionBusy):
+		return ranBusy
+	case err != nil:
+		return ranFailed(err)
+	}
+	return ranUpToDate
+}
+
+// logCompanionRun puts in pinky.log, at any level (Config.Infof), what an
+// install, update or reinstall of the companion app did and how long it
+// took, with the installed build before (its version, the signer dumpsys
+// shows, and its certificate's when Pinky read it) and the bundled one.
+// Only Pinky's own app: nothing of the phone's other apps or settings.
+func (d *Device) logCompanionRun(run *companionRun, outcome string) {
+	took := time.Since(run.start)
+	if took >= time.Second {
+		took = took.Round(100 * time.Millisecond)
+	} else {
+		took = took.Round(time.Millisecond)
+	}
+	d.cfg.infof("android: %s: companion %s in %s: %s; installed before: %s; bundled: %s",
+		d.info.ID, run.path, took, outcome, run.beforeLine(), run.bundledLine())
+}
+
+// beforeLine is the installed build before, for logCompanionRun: its
+// version, the signer dumpsys shows (its signatures= line where Pinky reads
+// no signer in it), and what its certificate showed when Pinky read it.
+func (run *companionRun) beforeLine() string {
+	switch {
+	case !run.read:
+		return "unknown"
+	case !run.installed:
+		return "none"
+	}
+	s := versionLine(run.before.Version) + ", dumpsys: "
+	if run.before.Signer != "" {
+		s += signerLine(run.before.Signer)
+	} else {
+		s += sigsLine(run.before.Signatures)
+	}
+	switch chk := run.check; {
+	case chk == nil:
+	case chk.err != nil:
+		s += fmt.Sprintf(", certificate unreadable (%v)", chk.err)
+	default:
+		s += ", certificate: " + signerLine(chk.signer)
+	}
+	return s
+}
+
+// bundledLine is the bundled build, for logCompanionRun.
+func (run *companionRun) bundledLine() string {
+	switch {
+	case errors.Is(run.apkErr, errNoCompanionAPK):
+		return "none found" // not the folders Pinky looked in: an install that needed it fails with them
+	case run.apkErr != nil:
+		return fmt.Sprintf("unknown (%v)", run.apkErr)
+	case run.bundled == (companion.Version{}):
+		return "unknown"
+	}
+	return versionLine(run.bundled) + ", " + signerLine(run.bundled.Signer)
 }
 
 // companionApp is the build of the companion app this Pinky uses: the one
