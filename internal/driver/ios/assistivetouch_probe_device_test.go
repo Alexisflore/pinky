@@ -193,22 +193,20 @@ func atDevice(t *testing.T, secs int, shown bool) (context.Context, *atPhone, ma
 	}
 }
 
-// axauditdExe ends the path of axauditd's executable, which serves
-// remoteAXService: /System/Library/PrivateFrameworks/AccessibilityAudit.framework/Support/axauditd
-// in the iOS 26.5 Simulator runtime.
-const axauditdExe = "/axauditd"
-
 // atAxauditd returns axauditd's pid in procs, a process list, or 0 when it
-// is not running, and a line on it for the log. Pinky that rested may leave
-// a remoteAXService session in axauditd that keeps SpringBoard busy until
-// axauditd ends (#283), slowing the reads the tests time, so their waits
-// log it. Open connects remoteAXService at once, in the background, so
-// axauditd runs by the first list after it; whether the next test finds it
-// under the same pid says whether it lived on after this one closed its
-// session.
+// is not running, and a line on it for the log. A remoteAXService session
+// left on the phone keeps SpringBoard busy until axauditd exits (#283),
+// slowing the reads the tests time, so their waits log it. These tests end
+// their sessions with the goodbye (raxSession.Close), and before a session
+// the driver ends an axauditd that may hold one left without it
+// (endOrphan), but a run that was killed, or a client without #283's fix,
+// may still leave one. Open connects remoteAXService at once, in the
+// background, so axauditd runs by the first list after it; whether the
+// next test finds it under the same pid says whether it lived on after
+// this one closed its session.
 func atAxauditd(procs map[uint64]string) (int, string) {
 	for p, exe := range procs {
-		if strings.HasSuffix(exe, axauditdExe) {
+		if isAXAuditd(exe) {
 			return int(p), fmt.Sprintf("axauditd runs (process %d)", p)
 		}
 	}
