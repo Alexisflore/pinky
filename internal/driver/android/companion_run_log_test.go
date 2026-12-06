@@ -81,6 +81,16 @@ func TestCompanionRunLogged(t *testing.T) {
 			line: "android: phone: companion update in <took>: " + ranLeft + "; installed before: 2026.1108.400 (400), dumpsys: " + source + ", certificate: " + source + "; " + bundled},
 		{name: "left automatically", setup: func(p *quietPhone) { p.signWith(sourceCert) }, call: automatic,
 			want: []string{"companion automatic update in <took>: " + ranLeft + ";"}},
+		{name: "left, as the phone refused it", call: install, setup: func(p *quietPhone) {
+			p.signWith(sourceCert)
+			p.printed, p.pathErr = digest, why
+		}, want: []string{"companion update in <took>: " + ranLeft + " (the phone refused the install: INSTALL_FAILED_UPDATE_INCOMPATIBLE); installed before: "}},
+		{name: "left, newer", setup: func(p *quietPhone) { p.code = 510; p.signWith(sourceCert) }, call: install,
+			line: "android: phone: companion update in <took>: " + ranNewer + "; installed before: 2026.1108.510 (510), dumpsys: " + source + ", certificate: " + source + "; " + bundled},
+		{name: "left by a reinstall, newer", setup: func(p *quietPhone) { p.code = 510; p.signWith(sourceCert) }, call: reinstall,
+			want: []string{"companion reinstall in <took>: " + ranNewer + ";"}, not: []string{"refused"}},
+		{name: "left automatically, newer", setup: func(p *quietPhone) { p.code = 510; p.signWith(sourceCert) }, call: automatic,
+			want: []string{"companion automatic update in <took>: " + ranNewer + ";"}},
 		{name: "replaced", setup: func(p *quietPhone) { p.code = 384; p.signWith(oldPublicCert(t)) }, call: reinstall,
 			line: "android: phone: companion reinstall in <took>: " + ranReplaced + "; installed before: 2026.1108.384 (384), dumpsys: the old public key, certificate: the old public key; " + bundled},
 		{name: "refused over USB", call: install, setup: func(p *quietPhone) {

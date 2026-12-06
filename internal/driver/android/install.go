@@ -151,7 +151,9 @@ type CompanionInstall struct {
 }
 
 // CompanionState implements driver.CompanionInstaller: missing (or no_apk
-// when Pinky has no APK to install either); public_key when the installed
+// when Pinky has no APK to install either); newer_elsewhere when the
+// installed build is signed with another key, as below, and newer than the
+// bundled APK (newerElsewhere); public_key when the installed
 // build is signed with the public key of the builds until 2026-11-08 and
 // the bundled APK with another; signed_elsewhere when it is signed with
 // another key, as the certificate of its APK on the phone shows where
@@ -184,6 +186,8 @@ func (d *Device) CompanionState(ctx context.Context) (driver.CompanionState, err
 		if _, bundled, err := apkVersion(apk); err == nil {
 			inst, _ := d.checkSigner(ctx, c, b, bundled)
 			switch {
+			case d.newerElsewhere(inst, bundled):
+				return driver.CompanionNewerElsewhere, nil
 			case inst.SignedElsewhere(bundled) && inst.Signer == companion.OldPublicSigner:
 				return driver.CompanionPublicKey, nil
 			case d.signedElsewhere(inst, bundled):
@@ -240,7 +244,8 @@ func (d *Device) InstallCompanion(ctx context.Context) error {
 // except that a build signed with another key is removed, all of the app's
 // data with it, and the APK installed in its place, once the phone took
 // the APK over USB (installCompanionAPK). The client calls it only once
-// the person confirmed that.
+// the person confirmed that. A newer build signed with another key it
+// leaves as it is, with driver.ErrNewerElsewhere (newerElsewhere).
 func (d *Device) ReplaceCompanion(ctx context.Context) (driver.CompanionReplace, error) {
 	res, err := d.setUpCompanion(ctx, false, true)
 	r := driver.CompanionReplace{From: versionLine(res.Before), Replaced: res.Replaced, OldPublicKey: res.OldPublicKey, Removed: res.Removed}
@@ -260,7 +265,8 @@ func (d *Device) ReplaceCompanion(ctx context.Context) (driver.CompanionReplace,
 // never installs anything by itself. It never removes an installed build:
 // one signed with another key, which Android does not update in place, is
 // left as it is, with driver.ErrNeedsReplace (ReplaceCompanion replaces
-// it). On phones whose Google Play Protect checks adb installs, the phone
+// it), or driver.ErrNewerElsewhere when it is newer than the APK too. On
+// phones whose Google Play Protect checks adb installs, the phone
 // asks the person to allow the app, and the install waits for the answer,
 // up to ctx. The service goes off again a few seconds later, unless an
 // agent works on the phone (Pinky turns it on only while one does) or it
@@ -358,9 +364,16 @@ func (d *Device) tryCompanion(ctx context.Context) error {
 // checks (Google Play Protect's, and the phone's own rules for installs
 // over USB, such as Xiaomi's Install via USB). Any other refusal ends it
 // with nothing removed; only that one has replaceCompanion remove the
-// build and install the APK.
+// build and install the APK. A newer build signed with another key
+// (newerElsewhere) is left as it is, with driver.ErrNewerElsewhere: before
+// the install where Pinky knows it, else once the install over it says
+// INSTALL_FAILED_VERSION_DOWNGRADE, which Android checks first.
 func (d *Device) installCompanionAPK(ctx context.Context, c *companion.Client, apk string, installed, replace bool, res *CompanionInstall) error {
 	before, bundled := res.Before, res.Bundled
+	if installed && d.newerElsewhere(before, bundled) {
+		return fmt.Errorf("android: the installed companion %s is newer than the bundled %s and signed with %s: %w",
+			versionLine(before), versionLine(bundled), signerLine(before.Signer), driver.ErrNewerElsewhere)
+	}
 	elsewhere := installed && d.signedElsewhere(before, bundled)
 	if elsewhere && !replace {
 		return fmt.Errorf("android: the installed companion is signed with %s: %w", signerLine(before.Signer), driver.ErrNeedsReplace)
@@ -379,6 +392,12 @@ func (d *Device) installCompanionAPK(ctx context.Context, c *companion.Client, a
 	// the service would go off, and on-phone mode with it.
 	d.companionOff("updating the app")
 	err := c.Install(ctx, apk)
+	if installed && replace && downgrade(err) {
+		// Newer than dumpsys showed, installed meanwhile say: Android
+		// refused it before its other checks, so the install did not show
+		// that the phone takes the APK, and nothing is removed.
+		return fmt.Errorf("%w: %w", err, driver.ErrNewerElsewhere)
+	}
 	if installed && incompatible(err) {
 		d.noteRefusedInPlace(before, bundled)
 		if !replace {
@@ -407,6 +426,28 @@ func (d *Device) installCompanionAPK(ctx context.Context, c *companion.Client, a
 // build signed with the same.
 func incompatible(err error) bool {
 	return err != nil && strings.Contains(err.Error(), "INSTALL_FAILED_UPDATE_INCOMPATIBLE")
+}
+
+// downgrade reports whether an install failed because the installed build
+// is newer than the APK.
+func downgrade(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "INSTALL_FAILED_VERSION_DOWNGRADE")
+}
+
+// newerElsewhere reports whether the installed build inst, with the signer
+// checkSigner gives, is signed with another key than the bundled one
+// (signedElsewhere) and is newer than it, as a build from newer source is
+// (driver.CompanionNewerElsewhere). Android checks an install for a
+// downgrade before anything else (in AOSP, verifyReplacingVersionCode at
+// the start of the install's copy stage, before the verifier, Google Play
+// Protect's among them, and before the signatures), so an install over it
+// says INSTALL_FAILED_VERSION_DOWNGRADE whatever else the phone would
+// refuse, and cannot show that the phone takes the APK: Pinky removes
+// nothing. pm install -d lets a downgrade through only on debuggable
+// builds of Android or over a debuggable app, which leaves the phones
+// people use, so Pinky does not try it.
+func (d *Device) newerElsewhere(inst, bundled companion.Version) bool {
+	return bundled.Code > 0 && inst.Code > bundled.Code && d.signedElsewhere(inst, bundled)
 }
 
 // signedElsewhere reports whether the installed build inst, with the signer
@@ -601,6 +642,7 @@ const (
 	ranUpdated     = "updated in place, keeping its data"
 	ranReplaced    = "replaced: removed the installed build, signed with another key, and its data with it, and installed the bundled one"
 	ranLeft        = "left as it is: signed with another key, so only a reinstall, which deletes its data, replaces it"
+	ranNewer       = "left as it is: a newer build signed with another key, which Android does not replace with an older one, so Pinky removes nothing"
 	ranRemoved     = "removed the installed build, and its data with it, and the bundled one did not install"
 	ranUpToDate    = "nothing to install: the phone has this build or a newer one"
 	ranNoAPK       = "nothing installed: Pinky has no bundled build to install"
@@ -621,6 +663,15 @@ func ranFailed(err error) string {
 	return fmt.Sprintf("failed: %v", err)
 }
 
+// leftLine is what a run that left the installed build as it is did (s),
+// with the phone's refusal where an install over it told: Android's code.
+func leftLine(s string, err error) string {
+	if code := installCodeRE.FindString(err.Error()); code != "" {
+		return fmt.Sprintf("%s (the phone refused the install: %s)", s, code)
+	}
+	return s
+}
+
 // setUpOutcome says what setUpCompanion did; err is its error, which comes
 // from the service's check once the install was done or needless.
 func setUpOutcome(run *companionRun, res CompanionInstall, err error) string {
@@ -634,8 +685,10 @@ func setUpOutcome(run *companionRun, res CompanionInstall, err error) string {
 		s = ranInstalled
 	case res.Installed:
 		s = ranUpdated
+	case !run.service && errors.Is(err, driver.ErrNewerElsewhere):
+		return leftLine(ranNewer, err)
 	case !run.service && errors.Is(err, driver.ErrNeedsReplace):
-		return ranLeft
+		return leftLine(ranLeft, err)
 	case !run.service && err != nil:
 		return ranFailed(err)
 	case run.apkErr != nil:
@@ -654,8 +707,10 @@ func updateOutcome(res driver.CompanionUpdate, err error) string {
 	switch {
 	case res.Updated:
 		return ranUpdated
+	case errors.Is(err, driver.ErrNewerElsewhere):
+		return leftLine(ranNewer, err)
 	case errors.Is(err, driver.ErrNeedsReplace):
-		return ranLeft
+		return leftLine(ranLeft, err)
 	case errors.Is(err, driver.ErrNeedsPerson):
 		return ranNeedsPerson
 	case errors.Is(err, errCompanionBusy):

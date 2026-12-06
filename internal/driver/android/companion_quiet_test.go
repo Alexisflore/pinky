@@ -338,6 +338,10 @@ func (p *quietPhone) Install(_ context.Context, apk string) error {
 		msg := p.afterUninstall
 		p.afterUninstall = ""
 		return refuse(msg)
+	case p.installed && v.Code < p.code:
+		// Android checks for a downgrade first, before its verifier and
+		// the key.
+		return refuse(downgradeRefusal(v.Code, p.code))
 	case p.installed && key != v.Signer:
 		return refuse(incompatibleRefusal)
 	}
@@ -388,6 +392,12 @@ func oldPublicCert(t *testing.T) []byte {
 // incompatibleRefusal is what pm install says over a build signed with
 // another key.
 const incompatibleRefusal = "Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE: signatures do not match]"
+
+// downgradeRefusal is what pm install says over a newer build, as AOSP
+// words it.
+func downgradeRefusal(code, installed int) string {
+	return fmt.Sprintf("Failure [INSTALL_FAILED_VERSION_DOWNGRADE: Downgrade detected: Update version code %d is older than current %d]", code, installed)
+}
 
 // opsSoFar is what the phone's package manager did so far.
 func (p *quietPhone) opsSoFar() []string {
@@ -723,11 +733,13 @@ func TestReplaceCompanionTheOldPublicKey(t *testing.T) {
 }
 
 func TestCompanionStateOtherKey(t *testing.T) {
-	// Signed with some other key than the public one, newer even: only a
-	// reinstall replaces it, with nothing to say about a public key.
+	// Signed with some other key than the public one, as old as the bundled
+	// build or older: only a reinstall replaces it, with nothing to say
+	// about a public key. A newer one is newer_elsewhere
+	// (TestNewerElsewhereIsLeftAsItIs).
 	apk := companiontest.APK(t, companion.Release.Package, "2026.1108.12", 500, []byte("release"))
 	p := newQuietPhone(t)
-	p.code = 510
+	p.code = 500
 	p.signWith([]byte("the key of someone who built Pinky from the source"))
 	d, _ := quietDevice(t, p, apk)
 	if st, err := d.CompanionState(context.Background()); err != nil || st != driver.CompanionSignedElsewhere {

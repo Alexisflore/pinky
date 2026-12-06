@@ -468,6 +468,12 @@ func (a *app) checkWords(d gateway.DeviceView, v gateway.CheckupView, ck driver.
 			// the same again.
 			w.text, w.detail = locales.CheckCompanionManual(), false
 			w.note, keep = companionManualWhere(b.id), true
+		case driver.FixReinstallCompanionByHand:
+			// Newer than the bundled build and signed with another key: no
+			// button, as nothing Pinky does replaces it (checkAction); the
+			// text says how the person switches, which an install's error
+			// would only say again.
+			w.text, w.detail, keep = locales.CheckCompanionNewerElsewhere(), false, true
 		}
 		if msg := a.comp.err[d.Info.ID]; msg != "" && !pass && !keep {
 			w.note = msg

@@ -2516,6 +2516,10 @@
   "@checkCompanionMissing": {
     "description": "The checkup, Pinky on the phone: not installed; an Install button follows."
   },
+  "checkCompanionNewerElsewhere": "Installed, but it's a newer version signed with another key, which Pinky can't replace. To switch to Pinky's version, uninstall Pinky on the phone, which deletes its data, then install it here.",
+  "@checkCompanionNewerElsewhere": {
+    "description": "The checkup, Pinky on the phone: the installed app is signed with another key than the version this Pinky carries and has a higher version number, as a build from newer source has. Android refuses to replace an app with an older version before any other check, so Pinky can't tell whether its own version would install, and removes nothing: no button follows. Uninstalling the app on the phone deletes its data there; the item then offers Install."
+  },
   "checkCompanionNone": "Pinky couldn't tell whether it is installed.",
   "@checkCompanionNone": {
     "description": "The checkup, Pinky on the phone: the check failed."
@@ -3236,6 +3240,10 @@
   "@companionLineMissing": {
     "description": "Settings › Phones: a phone's line about Pinky on the phone when the app is not on the phone."
   },
+  "companionLineNewerElsewhere": "Pinky on the phone is a newer version signed with another key",
+  "@companionLineNewerElsewhere": {
+    "description": "Settings › Phones: a phone's line about Pinky on the phone when the installed app is signed with another key and is newer than the version this Pinky comes with, which Pinky can't replace: to switch to Pinky's version, the person uninstalls it on the phone."
+  },
   "companionLineNoAPK": "This Pinky doesn't come with the phone app",
   "@companionLineNoAPK": {
     "description": "Settings › Phones: a phone's line about Pinky on the phone when this build of Pinky does not include the app."
@@ -3271,6 +3279,14 @@
   "companionManualTitle": "Turn on Pinky on the phone",
   "@companionManualTitle": {
     "description": "The title of the Pinky on the phone card on a phone that does not let Pinky turn the app's service on: only the person can, in the phone's settings."
+  },
+  "companionNewerElsewhereBody": "Pinky on this phone is signed with another key and is newer than the version this Pinky comes with, as a build from newer source can be. Android won't replace it with an older version, so Pinky can't check that its own would install, and removes nothing. To switch to Pinky's version, uninstall Pinky on the phone, which deletes its data (saved API keys, scheduled tasks, Activity, Memory and settings), then click Install here.",
+  "@companionNewerElsewhereBody": {
+    "description": "The Pinky on the phone card, when the installed app is signed with another key and has a higher version number than the version this Pinky comes with (a build from newer source, say). Android refuses to replace an app with an older version before any other check, so Pinky can't check that its own version would install, and removes nothing: the card offers no Reinstall. Uninstalling the app on the phone deletes all of its data there; name the data as companionReinstallDeletes does. Once the app is gone, the card offers Install."
+  },
+  "companionNewerElsewhereTitle": "A newer Pinky is on the phone",
+  "@companionNewerElsewhereTitle": {
+    "description": "The title of the Pinky on the phone card when the installed app is signed with another key and is newer than the version this Pinky comes with, which Pinky leaves as it is."
   },
   "companionNotNow": "Not now",
   "@companionNotNow": {

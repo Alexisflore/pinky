@@ -325,6 +325,14 @@ func (a *app) setUpCompanion(d gateway.DeviceView, replace bool) {
 				st.reinstalled[id] = true
 			}
 			switch {
+			case errors.Is(err, driver.ErrNewerElsewhere):
+				// Newer than the bundled build and signed with another key:
+				// nothing replaces it, and Pinky removed nothing. Its card
+				// says how the person switches (companionCard), also where
+				// the state read before the install was older.
+				if serr != nil {
+					a.setCompanionState(id, driver.CompanionNewerElsewhere)
+				}
 			case errors.Is(err, driver.ErrNeedsReplace):
 				// Signed with another key: only a reinstall, which deletes
 				// the app's data, replaces it, so the person decides. The
@@ -484,6 +492,13 @@ func (a *app) companionCard(c *mg.Context, d gateway.DeviceView) {
 			// offer here: this says what to do instead.
 			extra, showErr = append(extra, locales.CompanionReinstallRefusedUSB()), false
 		}
+	case driver.CompanionNewerElsewhere:
+		// Signed with another key and newer than the bundled build: Android
+		// refuses an older build before any other check, so not even a
+		// reinstall can show that the phone takes Pinky's, and Pinky removes
+		// nothing. The body says how the person switches; an Install that
+		// ended here would only say the same again.
+		title, body, showErr = locales.CompanionNewerElsewhereTitle(), locales.CompanionNewerElsewhereBody(), false
 	case driver.CompanionOff:
 		title, action = locales.CompanionTurnOnTitle(), locales.CompanionTurnOn()
 		actionLabel = locales.CompanionTurnOnLabel(d.Info.Name)
@@ -621,6 +636,8 @@ func companionLine(cs driver.CompanionState) string {
 		return locales.CompanionLinePublicKey()
 	case driver.CompanionSignedElsewhere:
 		return locales.CompanionLineSignedElsewhere()
+	case driver.CompanionNewerElsewhere:
+		return locales.CompanionLineNewerElsewhere()
 	case driver.CompanionNoAPK:
 		return locales.CompanionLineNoAPK()
 	}

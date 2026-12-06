@@ -225,8 +225,11 @@ func (a *API) InstallCompanion(ctx context.Context, deviceID string) error {
 	if err != nil {
 		return err
 	}
-	if cs == driver.CompanionPublicKey || cs == driver.CompanionSignedElsewhere {
+	switch cs {
+	case driver.CompanionPublicKey, driver.CompanionSignedElsewhere:
 		return errSignedElsewhere
+	case driver.CompanionNewerElsewhere:
+		return errNewerElsewhere
 	}
 	select {
 	case <-ctx.Done():

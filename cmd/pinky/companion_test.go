@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -50,6 +52,44 @@ func TestCompanionConfigLogs(t *testing.T) {
 	closeLog()
 	if !strings.Contains(fallback.String(), "companion install in 1s: installed afresh") {
 		t.Errorf("fallback = %q, want the line where pinky.log can't be opened", fallback.String())
+	}
+}
+
+// TestCompanionInstallError: a newer build signed with another key, with
+// -replace or without, says that Pinky removed nothing, why, and that the
+// person uninstalls it on the phone, which deletes its data, and runs the
+// command again; never to try -replace. Without -replace, one that -replace
+// replaces says to use it.
+func TestCompanionInstallError(t *testing.T) {
+	newer := fmt.Errorf("android: the installed companion 2026.1108.510 (510) is newer than the bundled 2026.1206.1 (480): %w", driver.ErrNewerElsewhere)
+	for _, replace := range []bool{false, true} {
+		err := companionInstallError(newer, "Pixel 9", replace)
+		if !errors.Is(err, driver.ErrNewerElsewhere) {
+			t.Errorf("replace %v: %v does not wrap ErrNewerElsewhere", replace, err)
+		}
+		msg := err.Error()
+		for _, w := range []string{"2026.1108.510 (510)", "Pixel 9 has a newer Pinky, signed with another key",
+			"can't check that this one would install, and removed nothing",
+			"uninstall Pinky on the phone, which deletes its data there (saved API keys, scheduled tasks, Activity, Memory and settings), then run this again"} {
+			if !strings.Contains(msg, w) {
+				t.Errorf("replace %v: %q, want %q in it", replace, msg, w)
+			}
+		}
+		if strings.Contains(msg, "-replace") {
+			t.Errorf("replace %v: %q suggests -replace, which removes nothing here", replace, msg)
+		}
+	}
+
+	needs := fmt.Errorf("android: the installed companion is signed with key ab12: %w", driver.ErrNeedsReplace)
+	if err := companionInstallError(needs, "Pixel 9", false); !errors.Is(err, driver.ErrNeedsReplace) ||
+		!strings.Contains(err.Error(), "run it again with -replace") {
+		t.Errorf("without -replace: %v, want the advice to use it", err)
+	}
+	other := errors.New("android: install: Failure [INSTALL_FAILED_INSUFFICIENT_STORAGE]")
+	for _, replace := range []bool{false, true} {
+		if err := companionInstallError(other, "Pixel 9", replace); err != other {
+			t.Errorf("replace %v: %v, want the error as it was", replace, err)
+		}
 	}
 }
 

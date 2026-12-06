@@ -19,7 +19,9 @@ import (
 // before anything happens when the certificate of its APK on the phone
 // shows the key (checkSigner), else once the install refuses it
 // (refusedInPlace). Only a reinstall the person
-// confirms replaces it (ReplaceCompanion), as that deletes the app's data.
+// confirms replaces it (ReplaceCompanion), as that deletes the app's data;
+// one that is newer than the bundled build too is left with
+// driver.ErrNewerElsewhere, which not even that replaces (newerElsewhere).
 // The service is off afterwards, as after any task: Pinky turns it on
 // while an agent works on the phone, and the person may be using the phone
 // now. It stays on where the end of a task would leave it on: Pinky on the
@@ -57,6 +59,9 @@ func (d *Device) UpdateCompanion(ctx context.Context) (res driver.CompanionUpdat
 	res.From, res.To = versionLine(before), versionLine(bundled)
 	if d.signedElsewhere(before, bundled) {
 		res.To = res.From
+		if d.newerElsewhere(before, bundled) {
+			return res, fmt.Errorf("android: the installed companion is newer than the bundled one and signed with %s: %w", signerLine(before.Signer), driver.ErrNewerElsewhere)
+		}
 		return res, fmt.Errorf("android: the installed companion is signed with %s: %w", signerLine(before.Signer), driver.ErrNeedsReplace)
 	}
 	if before.Code <= 0 || before.Code >= bundled.Code {

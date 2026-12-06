@@ -26,7 +26,9 @@ func (a *API) SetCompanion(deviceID string, s driver.CompanionState) {
 // what its state says: driver.CompanionPublicKey for the old public key,
 // driver.CompanionSignedElsewhere for another, or driver.CompanionOutdated
 // for a key Android does not show, which the first install finds out
-// (signed_elsewhere then).
+// (signed_elsewhere then). driver.CompanionNewerElsewhere is a build newer
+// than the bundled one, which not even ReplaceCompanion replaces
+// (driver.ErrNewerElsewhere).
 func (a *API) SetCompanionSignedElsewhere(deviceID string, cs driver.CompanionState) {
 	a.mu.Lock()
 	if d := a.device(deviceID); d != nil {
@@ -49,6 +51,11 @@ func (a *API) SetReplaceError(deviceID string, err error) {
 // errSignedElsewhere is what an update or install of an app signed with
 // another key fails with at once, where its state says so.
 var errSignedElsewhere = fmt.Errorf("fakeapi: the installed companion is signed with another key: %w", driver.ErrNeedsReplace)
+
+// errNewerElsewhere is what an update, install or reinstall of an app signed
+// with another key and newer than the bundled build fails with at once,
+// changing nothing.
+var errNewerElsewhere = fmt.Errorf("fakeapi: the installed companion is newer than the bundled one and signed with another key: %w", driver.ErrNewerElsewhere)
 
 // refuseInPlace is how an update or install in place of an app signed with
 // another key ends: a key its state did not show, Android's refusal makes
@@ -87,6 +94,9 @@ func (a *API) UpdateCompanion(ctx context.Context, deviceID string) (driver.Comp
 	case driver.CompanionPublicKey, driver.CompanionSignedElsewhere:
 		res.To = res.From
 		return res, errSignedElsewhere
+	case driver.CompanionNewerElsewhere:
+		res.To = res.From
+		return res, errNewerElsewhere
 	default:
 		res.From = res.To
 		return res, nil
@@ -149,15 +159,21 @@ func (a *API) CompanionUpdates() []string {
 // SetInstallError's error refuses it before anything is removed, as the
 // phone refuses the install that checks it takes the new app, and
 // SetReplaceError's fails the install after the removal. An app signed
-// with the same key it installs as InstallCompanion does.
+// with the same key it installs as InstallCompanion does; a newer one
+// signed with another key it leaves as it is (driver.ErrNewerElsewhere).
 func (a *API) ReplaceCompanion(ctx context.Context, deviceID string) (driver.CompanionReplace, error) {
 	cs, err := a.CompanionState(ctx, deviceID)
 	if err != nil {
 		return driver.CompanionReplace{}, err
 	}
 	res := driver.CompanionReplace{From: "0.1.0 (75)", To: "0.1.0 (130)"}
-	if cs == driver.CompanionMissing {
+	switch cs {
+	case driver.CompanionMissing:
 		res.From = ""
+	case driver.CompanionNewerElsewhere:
+		res.From = "0.1.0 (150)"
+		res.To = res.From
+		return res, errNewerElsewhere
 	}
 	a.mu.Lock()
 	d := a.device(deviceID)

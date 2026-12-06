@@ -44,7 +44,10 @@ installed one while the phone is free.
 Android can't update a build signed with another key, such as one built
 from the source. -replace removes it, which deletes its data on the phone
 (saved API keys, scheduled tasks, Activity, Memory and settings), and
-installs this one, once the phone took this one over USB.
+installs this one, once the phone took this one over USB. It removes
+nothing where that build is newer than this one: Android refuses an older
+build before anything else, so Pinky can't check that this one would
+install. Uninstall that one on the phone, then run this again.
 `
 
 // companionUsageError ends `pinky companion` with the exit status of a
@@ -63,7 +66,8 @@ func companionUsageError(why string) error {
 // uiautomator. Pinky never installs it on its own; with Update
 // automatically on, the app updates an installed one while the phone is
 // free (docs/notes/updates.md). A build signed with another key it replaces
-// only with -replace, as removing it deletes the app's data on the phone.
+// only with -replace, as removing it deletes the app's data on the phone,
+// and not even then one that is newer than this one (companionInstallError).
 func runCompanion(args []string) error {
 	if len(args) > 0 {
 		switch args[0] {
@@ -123,7 +127,7 @@ func runCompanion(args []string) error {
 			fmt.Printf("Removed Pinky from %s, and its data with it, and then this build did not install: run this again, or install the APK on the phone by hand.\n", info.Name)
 		}
 		if err != nil {
-			return err
+			return companionInstallError(err, info.Name, true)
 		}
 		switch {
 		case res.Replaced:
@@ -135,11 +139,8 @@ func runCompanion(args []string) error {
 		}
 	} else {
 		res, err := dev.SetUpCompanion(ctx, false)
-		if errors.Is(err, driver.ErrNeedsReplace) {
-			return fmt.Errorf("%w; run it again with -replace to remove it, which deletes its data on the phone, and install this one", err)
-		}
 		if err != nil {
-			return err
+			return companionInstallError(err, info.Name, false)
 		}
 		if res.Installed {
 			fmt.Printf("Installed Pinky on %s and checked that its service comes on.\n", info.Name)
@@ -149,6 +150,24 @@ func runCompanion(args []string) error {
 	}
 	fmt.Println("Pinky turns the service on only while an agent works on the phone, and off again afterwards.")
 	return nil
+}
+
+// companionInstallError adds to the error of an install on phone, with
+// -replace or without, what the person does about it: a build signed with
+// another key that is newer than this one, which nothing Pinky does
+// replaces (driver.ErrNewerElsewhere), they uninstall on the phone; one
+// that -replace replaces they replace with it (driver.ErrNeedsReplace).
+func companionInstallError(err error, phone string, replace bool) error {
+	switch {
+	case errors.Is(err, driver.ErrNewerElsewhere):
+		return fmt.Errorf("%w\n\n%s has a newer Pinky, signed with another key, as a build from newer source can be. "+
+			"Android won't replace it with an older build, so Pinky can't check that this one would install, and removed nothing. "+
+			"To switch to this build, uninstall Pinky on the phone, which deletes its data there "+
+			"(saved API keys, scheduled tasks, Activity, Memory and settings), then run this again.", err, phone)
+	case errors.Is(err, driver.ErrNeedsReplace) && !replace:
+		return fmt.Errorf("%w; run it again with -replace to remove it, which deletes its data on the phone, and install this one", err)
+	}
+	return err
 }
 
 // companionConfig is the Android driver's configuration for `pinky

@@ -34,7 +34,9 @@ type CompanionUpdate struct {
 // ask its owner (Google Play Protect checks installs over USB), and with
 // ErrNeedsReplace, unchanged, when the app is signed with another key: only
 // a reinstall, which deletes the app's data, replaces that, and only the
-// person decides on it (CompanionReplacer).
+// person decides on it (CompanionReplacer); with ErrNewerElsewhere,
+// unchanged, when the app is also newer than the bundled build
+// (CompanionNewerElsewhere).
 type CompanionUpdater interface {
 	UpdateCompanion(ctx context.Context) (CompanionUpdate, error)
 }

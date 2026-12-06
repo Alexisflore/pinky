@@ -7009,6 +7009,32 @@ func (msgs Messages) CheckCompanionMissing() string {
 	return Catalog.Format(msgs.locale, "checkCompanionMissing", nil)
 }
 
+// CheckCompanionNewerElsewhere says "Installed, but it's a newer version signed with another key, which Pinky can't replace. To switch to Pinky's version,…"
+// in the language the app shows.
+//
+// The checkup, Pinky on the phone: the installed app is signed with another
+// key than the version this Pinky carries and has a higher version number,
+// as a build from newer source has. Android refuses to replace an app with
+// an older version before any other check, so Pinky can't tell whether its
+// own version would install, and removes nothing: no button follows.
+// Uninstalling the app on the phone deletes its data there; the item then
+// offers Install.
+func CheckCompanionNewerElsewhere() string { return In(i18n.Locale()).CheckCompanionNewerElsewhere() }
+
+// CheckCompanionNewerElsewhere says "Installed, but it's a newer version signed with another key, which Pinky can't replace. To switch to Pinky's version,…"
+// in the language of msgs.
+//
+// The checkup, Pinky on the phone: the installed app is signed with another
+// key than the version this Pinky carries and has a higher version number,
+// as a build from newer source has. Android refuses to replace an app with
+// an older version before any other check, so Pinky can't tell whether its
+// own version would install, and removes nothing: no button follows.
+// Uninstalling the app on the phone deletes its data there; the item then
+// offers Install.
+func (msgs Messages) CheckCompanionNewerElsewhere() string {
+	return Catalog.Format(msgs.locale, "checkCompanionNewerElsewhere", nil)
+}
+
 // CheckCompanionNone says "Pinky couldn't tell whether it is installed."
 // in the language the app shows.
 //
@@ -9491,6 +9517,26 @@ func (msgs Messages) CompanionLineMissing() string {
 	return Catalog.Format(msgs.locale, "companionLineMissing", nil)
 }
 
+// CompanionLineNewerElsewhere says "Pinky on the phone is a newer version signed with another key"
+// in the language the app shows.
+//
+// Settings › Phones: a phone's line about Pinky on the phone when the
+// installed app is signed with another key and is newer than the version
+// this Pinky comes with, which Pinky can't replace: to switch to Pinky's
+// version, the person uninstalls it on the phone.
+func CompanionLineNewerElsewhere() string { return In(i18n.Locale()).CompanionLineNewerElsewhere() }
+
+// CompanionLineNewerElsewhere says "Pinky on the phone is a newer version signed with another key"
+// in the language of msgs.
+//
+// Settings › Phones: a phone's line about Pinky on the phone when the
+// installed app is signed with another key and is newer than the version
+// this Pinky comes with, which Pinky can't replace: to switch to Pinky's
+// version, the person uninstalls it on the phone.
+func (msgs Messages) CompanionLineNewerElsewhere() string {
+	return Catalog.Format(msgs.locale, "companionLineNewerElsewhere", nil)
+}
+
 // CompanionLineNoAPK says "This Pinky doesn't come with the phone app"
 // in the language the app shows.
 //
@@ -9661,6 +9707,52 @@ func CompanionManualTitle() string { return In(i18n.Locale()).CompanionManualTit
 // settings.
 func (msgs Messages) CompanionManualTitle() string {
 	return Catalog.Format(msgs.locale, "companionManualTitle", nil)
+}
+
+// CompanionNewerElsewhereBody says "Pinky on this phone is signed with another key and is newer than the version this Pinky comes with, as a build from n…"
+// in the language the app shows.
+//
+// The Pinky on the phone card, when the installed app is signed with
+// another key and has a higher version number than the version this Pinky
+// comes with (a build from newer source, say). Android refuses to replace
+// an app with an older version before any other check, so Pinky can't check
+// that its own version would install, and removes nothing: the card offers
+// no Reinstall. Uninstalling the app on the phone deletes all of its data
+// there; name the data as companionReinstallDeletes does. Once the app is
+// gone, the card offers Install.
+func CompanionNewerElsewhereBody() string { return In(i18n.Locale()).CompanionNewerElsewhereBody() }
+
+// CompanionNewerElsewhereBody says "Pinky on this phone is signed with another key and is newer than the version this Pinky comes with, as a build from n…"
+// in the language of msgs.
+//
+// The Pinky on the phone card, when the installed app is signed with
+// another key and has a higher version number than the version this Pinky
+// comes with (a build from newer source, say). Android refuses to replace
+// an app with an older version before any other check, so Pinky can't check
+// that its own version would install, and removes nothing: the card offers
+// no Reinstall. Uninstalling the app on the phone deletes all of its data
+// there; name the data as companionReinstallDeletes does. Once the app is
+// gone, the card offers Install.
+func (msgs Messages) CompanionNewerElsewhereBody() string {
+	return Catalog.Format(msgs.locale, "companionNewerElsewhereBody", nil)
+}
+
+// CompanionNewerElsewhereTitle says "A newer Pinky is on the phone"
+// in the language the app shows.
+//
+// The title of the Pinky on the phone card when the installed app is signed
+// with another key and is newer than the version this Pinky comes with,
+// which Pinky leaves as it is.
+func CompanionNewerElsewhereTitle() string { return In(i18n.Locale()).CompanionNewerElsewhereTitle() }
+
+// CompanionNewerElsewhereTitle says "A newer Pinky is on the phone"
+// in the language of msgs.
+//
+// The title of the Pinky on the phone card when the installed app is signed
+// with another key and is newer than the version this Pinky comes with,
+// which Pinky leaves as it is.
+func (msgs Messages) CompanionNewerElsewhereTitle() string {
+	return Catalog.Format(msgs.locale, "companionNewerElsewhereTitle", nil)
 }
 
 // CompanionNotNow says "Not now"

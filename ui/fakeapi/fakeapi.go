@@ -176,7 +176,8 @@ type device struct {
 	installErr error                 // what installing the companion app fails with
 	// replace: the installed companion is signed with another key, so
 	// updates and installs leave it (driver.ErrNeedsReplace), and only
-	// ReplaceCompanion replaces it. hiddenKey: its state says outdated
+	// ReplaceCompanion replaces it, unless it is newer than the bundled
+	// build (driver.CompanionNewerElsewhere). hiddenKey: its state says outdated
 	// until an install finds the key out, as where Android does not show
 	// it. replaceErr is what the install after the removal fails with.
 	replace, hiddenKey bool

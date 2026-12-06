@@ -1040,6 +1040,19 @@ const (
 	// check's FixUpdateCompanion); whatever they call, InstallCompanion or
 	// CompanionUpdater, fails with ErrNeedsReplace and changes nothing.
 	CompanionSignedElsewhere CompanionState = "signed_elsewhere"
+	// CompanionNewerElsewhere: installed, signed with another key than the
+	// bundled build (any other, the old public one too), and newer than it:
+	// a higher versionCode, as a build from newer source has. Android
+	// refuses an older build over a newer one before any of its other
+	// checks (INSTALL_FAILED_VERSION_DOWNGRADE), so no install over it can
+	// show that the phone takes the bundled build, and Pinky removes
+	// nothing: InstallCompanion, CompanionUpdater and CompanionReplacer fail
+	// with ErrNewerElsewhere and change nothing. Only the person can switch
+	// to the bundled build, by uninstalling the app on the phone, which
+	// deletes its data, and installing it then; the checkup's item says so
+	// (FixReinstallCompanionByHand). Clients that do not know it show what
+	// they show for a state they do not know.
+	CompanionNewerElsewhere CompanionState = "newer_elsewhere"
 )
 
 // CompanionInstaller installs or updates the phone's companion app from the
@@ -1053,7 +1066,8 @@ type CompanionInstaller interface {
 	// Protect); the call waits for that, up to ctx. It never removes an
 	// installed app: one signed with another key (CompanionPublicKey,
 	// CompanionSignedElsewhere, or one Android refuses to update in place)
-	// fails with ErrNeedsReplace, unchanged.
+	// fails with ErrNeedsReplace, unchanged, and a newer one signed with
+	// another key (CompanionNewerElsewhere) with ErrNewerElsewhere.
 	InstallCompanion(ctx context.Context) error
 }
 
@@ -1063,6 +1077,15 @@ type CompanionInstaller interface {
 // the bundled one replaces it. Nothing was changed; the client asks the
 // person, and replaces it with CompanionReplacer once they confirm.
 var ErrNeedsReplace = errors.New("the companion app on the phone is signed with another key, so only a reinstall, which deletes its data, replaces it")
+
+// ErrNewerElsewhere means the installed companion app is signed with another
+// key than the bundled one and is newer than it (CompanionNewerElsewhere).
+// Android refuses the bundled build over it before any other check, so
+// Pinky cannot make sure the phone takes the bundled build, and removes
+// nothing. Nothing was changed. It does not wrap ErrNeedsReplace: clients
+// offer no reinstall, and say that the person can uninstall the app on the
+// phone, which deletes its data, and then install the bundled one.
+var ErrNewerElsewhere = errors.New("the companion app on the phone is a newer build signed with another key, which Android does not replace with an older build, so Pinky removes nothing; uninstall it on the phone, which deletes its data, to install this one")
 
 // CompanionReplacer replaces an installed companion app signed with another
 // key (CompanionPublicKey, CompanionSignedElsewhere, ErrNeedsReplace) with
@@ -1074,11 +1097,15 @@ var ErrNeedsReplace = errors.New("the companion app on the phone is signed with 
 // APK over USB: it installs it over the old app, which Android refuses only
 // after its other checks, Google Play Protect's and the phone's own rules
 // for installs over USB (Xiaomi's Install via USB) among them. Any other
-// refusal ends it with nothing removed. An app that installs over the old
-// one after all is updated in place, data and all; one that is not
-// installed is installed. Then it checks that the service comes on, as
-// InstallCompanion does. The phone may ask the person to allow the install
-// twice, before and after the removal; the call waits, up to ctx.
+// refusal ends it with nothing removed. So does a newer app signed with
+// another key (CompanionNewerElsewhere), with ErrNewerElsewhere, as Android
+// refuses an older build over it before any other check
+// (INSTALL_FAILED_VERSION_DOWNGRADE), whether Pinky knew it before or the
+// install says so. An app that installs over the old one after all is
+// updated in place, data and all; one that is not installed is installed.
+// Then it checks that the service comes on, as InstallCompanion does. The
+// phone may ask the person to allow the install twice, before and after the
+// removal; the call waits, up to ctx.
 type CompanionReplacer interface {
 	ReplaceCompanion(ctx context.Context) (CompanionReplace, error)
 }
@@ -1806,6 +1833,11 @@ const (
 	// service on in the phone's accessibility settings, by hand: the phone
 	// does not let Pinky do it over USB debugging (CompanionManual).
 	FixTurnOnCompanionByHand = "turn_on_companion_by_hand"
+	// FixReinstallCompanionByHand: uninstall Pinky on the phone by hand,
+	// which deletes its data, then install the version Pinky carries: the
+	// installed one is newer and signed with another key, which Pinky cannot
+	// replace (CompanionNewerElsewhere).
+	FixReinstallCompanionByHand = "reinstall_companion_by_hand"
 )
 
 // Setup steps of Android phones, in Info.Setup with the Setup constants:
