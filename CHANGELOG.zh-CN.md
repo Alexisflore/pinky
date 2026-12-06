@@ -2,6 +2,10 @@
 
 Pinky 每个版本给用户带来了哪些变化，最新的在最前面。版本号是发布当天的日期（Asia/Shanghai 时区）加上当天的序号：2026.1107.2 是 2026 年 11 月 7 日的第二个版本。还没发布的说明先放在“Unreleased”下面，由下一个版本带走。英文版见 [CHANGELOG.md](CHANGELOG.md)；发布流程见 [docs/RELEASING.md](docs/RELEASING.md)。
 
+## Unreleased
+
+- 「帮助 › 发送反馈…」附带的 pinky.log 现在也会记录：失败的更新检查、Pinky 的更新和更新时的重启、找不到 FFmpeg、没能显示的菜单栏图标和通知、没能设置的「全部停止」快捷键、定时任务没能拒绝的付款，以及从电脑装到 iPhone 上的 App。
+
 ## 2026.1206.8 (2026-12-06)
 
 - iPad 在 Wi-Fi 上锁着、等你解锁时，英文状态栏、`pinky devices` 和给智能体的提示现在会让你解锁 “the iPad”，不再误写成 “the iPhone”。
