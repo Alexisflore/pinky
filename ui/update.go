@@ -1027,9 +1027,9 @@ func (a *app) updateCompanion(cu companionUpdater, d gateway.DeviceView, ca *com
 			if serr == nil {
 				a.setCompanionState(id, cs)
 			}
-			// The driver puts in pinky.log what each update did, also when
-			// it did nothing or failed; only the gateway's own refusal,
-			// before the driver, is logged here.
+			// pinky.log already says what each update did, also when it did
+			// nothing or failed: the driver logs each one it runs, and the
+			// gateway each one that never reached it.
 			switch {
 			case errors.Is(err, driver.ErrNeedsPerson):
 				ca.needsYou = true
@@ -1044,9 +1044,6 @@ func (a *app) updateCompanion(cu companionUpdater, d gateway.DeviceView, ca *com
 				// it (signed_elsewhere), which Pinky never does by itself.
 				ca.failedAt = time.Now()
 			case err != nil:
-				if errors.Is(err, gateway.ErrPhoneInUse) {
-					log.Printf("pinky: update the companion on %s: %v", name, err)
-				}
 				ca.failedAt = time.Now()
 			case res.Updated:
 				a.toasts = append(a.toasts, locales.UpdateCompanionToast(name))
