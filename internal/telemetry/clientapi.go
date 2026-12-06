@@ -13,10 +13,10 @@ import (
 
 // Gateway is the gateway as the desktop client uses it, counting what the
 // person does there: how they answer approvals, unlocking from the
-// computer, taking over, pairing, installing the companion app, background
-// displays, agent scopes and exports. It embeds the gateway, so the client
-// finds each of the gateway's methods as before, with the same signature
-// (TestGatewayKeepsMethods).
+// computer, taking over, pairing, installing and reinstalling the companion
+// app, background displays, agent scopes and exports. It embeds the
+// gateway, so the client finds each of the gateway's methods as before,
+// with the same signature (TestGatewayKeepsMethods).
 type Gateway struct {
 	*gateway.Gateway
 	c *Client
@@ -131,6 +131,34 @@ func (g *Gateway) InstallCompanion(ctx context.Context, deviceID string) error {
 	return err
 }
 
+// ReplaceCompanion counts reinstalling the Android companion app, once the
+// person confirmed it, by what it did (replaceResult).
+func (g *Gateway) ReplaceCompanion(ctx context.Context, deviceID string) (driver.CompanionReplace, error) {
+	res, err := g.Gateway.ReplaceCompanion(ctx, deviceID)
+	g.c.Count(replaceResult(res, err))
+	return res, err
+}
+
+// replaceResult names what a reinstall of the companion app did, for
+// counting: it replaced the app, deleting its data; removed it, and the new
+// one did not install; failed, removing nothing, by the error's kind;
+// installed it where none was; or updated it in place after all, or found
+// it up to date, keeping its data. Neither the versions nor the error's
+// message are kept.
+func replaceResult(res driver.CompanionReplace, err error) string {
+	switch {
+	case res.Removed:
+		return "companion.replace.removed"
+	case err != nil:
+		return Key("companion", "replace", errorName(err))
+	case res.Replaced:
+		return "companion.replaced"
+	case res.From == "":
+		return "companion.replace.installed"
+	}
+	return "companion.replace.in_place"
+}
+
 // SetBackground counts turning background displays on and off.
 func (g *Gateway) SetBackground(deviceID string, on bool) error {
 	err := g.Gateway.SetBackground(deviceID, on)
@@ -217,6 +245,13 @@ func errorName(err error) string {
 		return "not_found"
 	case errors.Is(err, gateway.ErrNoPairing):
 		return "unavailable"
+	// A companion app signed with another key counts apart from other
+	// failures of an install, the newer one first: nothing replaces it, so
+	// it never counts as one that only a reinstall replaces.
+	case errors.Is(err, driver.ErrNewerElsewhere):
+		return "newer_elsewhere"
+	case errors.Is(err, driver.ErrNeedsReplace):
+		return "needs_replace"
 	}
 	if strings.Contains(strings.ToLower(err.Error()), "timeout") {
 		return "timeout"

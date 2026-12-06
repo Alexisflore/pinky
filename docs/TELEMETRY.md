@@ -76,10 +76,11 @@ Each counter counts within the report's period. `<platform>` is `android`, `ios`
 | `person.take_over`, `.hand_back`, `.stop`, `.stop_all` | the person taking a phone over, handing it back, stopping a task, and Stop all |
 | `pairing.qr.started`, `.paired`, `.cancelled`; `pairing.code.paired` | pairing a phone over Wi-Fi, by QR code or with a code; a failure counts as `pairing.qr.<error>` or `pairing.code.<error>` |
 | `companion.installed`, `companion.install.<error>` | installing the Android companion app |
+| `companion.replaced`, `companion.replace.in_place`, `.installed`, `.removed`; `companion.replace.<error>` | reinstalling the Android companion app, once the person confirmed it: replaced (the old app's data deleted), updated in place after all or already up to date (its data kept), installed where none was, removed with the new one not installed; a reinstall that removed nothing and failed counts as `companion.replace.<error>` |
 | `background.turned_on`, `.turned_off` | background displays switched in Pinky |
 | `history.exported`, `history.export.<error>`, `history.wiped` | exporting activity, and deleting all of it |
 
-`<error>` is one of `cancelled`, `timeout`, `unsupported`, `offline`, `locked`, `not_found`, `unavailable` or `failed`: errors are sorted into these kinds and their messages are never kept.
+`<error>` is one of `cancelled`, `timeout`, `unsupported`, `offline`, `locked`, `not_found`, `unavailable` or `failed`, and for the companion app also `needs_replace` (it is signed with another key, so only a reinstall replaces it) and `newer_elsewhere` (it is a newer build signed with another key, which Pinky leaves as it is): errors are sorted into these kinds and their messages are never kept.
 
 A phone counts once a period in each bucket. To tell phones apart, Pinky keeps a salted hash of each phone's id in `telemetry.json`; the hashes and the salt never leave the computer, and the report carries only how many phones each bucket saw.
 
