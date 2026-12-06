@@ -16,10 +16,11 @@ import (
 // fakeRunner plays a phone for the companion client: the app may or may
 // not be installed, and its socket never answers.
 type fakeRunner struct {
-	mu        sync.Mutex
-	installed bool
-	setting   string
-	shells    []string
+	mu         sync.Mutex
+	installed  bool
+	userLocked bool
+	setting    string
+	shells     []string
 }
 
 func (f *fakeRunner) Shell(_ context.Context, cmd string) (string, error) {
@@ -27,6 +28,11 @@ func (f *fakeRunner) Shell(_ context.Context, cmd string) (string, error) {
 	defer f.mu.Unlock()
 	f.shells = append(f.shells, cmd)
 	switch {
+	case cmd == "am get-started-user-state 0":
+		if f.userLocked {
+			return "RUNNING_LOCKED\n", nil
+		}
+		return "RUNNING_UNLOCKED\n", nil
 	case strings.HasPrefix(cmd, "dumpsys package "):
 		if f.installed {
 			return "Packages:\n  Package [app.pinky.companion]\n    versionName=0.1.0\n", nil
@@ -117,6 +123,40 @@ func TestCompanionNotAnswering(t *testing.T) {
 	d.closeCompanion()
 	if c := d.companionClient(ctx); c != nil {
 		t.Error("used after close")
+	}
+}
+
+func TestCompanionNotUnlockedFastFailAndResetAfterUnlock(t *testing.T) {
+	r := &fakeRunner{installed: true, userLocked: true, setting: "com.example/.Service"}
+	d, _ := testDevice(r)
+	ctx := context.Background()
+
+	start := time.Now()
+	if c := d.companionClientFor(ctx, forUnlock); c != nil {
+		t.Fatal("used companion while user 0 is RUNNING_LOCKED")
+	}
+	if took := time.Since(start); took > 2*time.Second {
+		t.Errorf("companionClientFor(forUnlock) took %v in RUNNING_LOCKED, want immediate fallback", took)
+	}
+	if r.count("settings put") != 0 {
+		t.Errorf("wrote settings %d times while user 0 is RUNNING_LOCKED", r.count("settings put"))
+	}
+	if !d.comp.retryAt.After(time.Now()) {
+		t.Fatal("expected backoff while locked")
+	}
+	var se *driver.CompanionStartError
+	if !errors.As(d.comp.failed, &se) || se.Reason != driver.CompanionStartNotUnlocked {
+		t.Fatalf("failed = %v, want CompanionStartNotUnlocked", d.comp.failed)
+	}
+
+	// Once Unlock succeeds, markUnlocked clears the Direct Boot backoff so
+	// the next call tries the companion immediately instead of waiting 2 m.
+	r.mu.Lock()
+	r.userLocked = false
+	r.mu.Unlock()
+	d.markUnlocked()
+	if !d.comp.retryAt.IsZero() || d.comp.failed != nil {
+		t.Errorf("backoff not cleared after markUnlocked: retryAt=%v failed=%v", d.comp.retryAt, d.comp.failed)
 	}
 }
 

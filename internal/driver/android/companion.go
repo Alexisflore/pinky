@@ -695,6 +695,21 @@ func (d *Device) companionUnusableLocked(wait time.Duration, reason string) {
 	}
 }
 
+// companionRetryIfNotUnlocked clears a Direct Boot failure backoff once
+// the phone has been unlocked, so subsequent reads use the companion at
+// once instead of waiting companionFailRetry on uiautomator.
+func (d *Device) companionRetryIfNotUnlocked() {
+	k := &d.comp
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	var se *driver.CompanionStartError
+	if errors.As(k.failed, &se) && se.Reason == driver.CompanionStartNotUnlocked {
+		k.retryAt = time.Time{}
+		k.failed = nil
+		k.reason = ""
+	}
+}
+
 // companionFailed turns the companion off after a call failed, so that
 // uiautomator can run, and waits before trying it again.
 func (d *Device) companionFailed(err error) {
