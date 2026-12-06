@@ -2,7 +2,7 @@
 
 What changed for people in each release of Pinky, newest first. A version is the release's date in Asia/Shanghai and that day's count: 2026.1107.2 is the second release of 7 November 2026. Notes wait under "Unreleased" until the next release takes them; see [docs/RELEASING.md](docs/RELEASING.md).
 
-## Unreleased
+## 2026.1206.10 (2026-12-06)
 
 - On an iPhone, screen reads that keep failing on a heavy web page now work again as soon as the agent opens another app, goes to the Home Screen or stops the page's app; before, they could keep failing for minutes. Thanks @jryang2026-code for reporting it.
 
