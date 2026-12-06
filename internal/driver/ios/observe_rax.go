@@ -115,7 +115,6 @@ func (d *Device) raxReady(ctx context.Context) (*raxSession, error) {
 	start := time.Now()
 	s, err := dialRAX(ctx, d.link().entry, wait)
 	d.svcMu.Lock()
-	defer d.svcMu.Unlock()
 	if err != nil {
 		if ctx.Err() == nil {
 			d.raxErr, d.raxFailedAt = err, time.Now()
@@ -124,13 +123,16 @@ func (d *Device) raxReady(ctx context.Context) (*raxSession, error) {
 			d.log.Warn("iphone: remoteAXService did not connect", "device", d.info.ID,
 				"after", time.Since(start).Round(time.Millisecond), "err", err)
 		}
+		d.svcMu.Unlock()
 		return nil, err
 	}
 	d.mu.Lock()
 	closed = d.closed
 	d.mu.Unlock()
 	if closed {
-		// Closed during the dial: Close did not see this session.
+		d.svcMu.Unlock()
+		// Closed during the dial: Close did not see this session. Its
+		// goodbye waits for the phone, so not under svcMu, as in Close.
 		s.Close()
 		return nil, fmt.Errorf("device closed: %w", driver.ErrOffline)
 	}
@@ -138,6 +140,7 @@ func (d *Device) raxReady(ctx context.Context) (*raxSession, error) {
 		d.log.Info("iphone: remoteAXService connected", "device", d.info.ID, "in", time.Since(start).Round(time.Millisecond))
 	}
 	d.rax, d.raxErr = s, nil
+	d.svcMu.Unlock()
 	return s, nil
 }
 

@@ -145,6 +145,8 @@ func (a *AXDevice) Stream(ctx context.Context, opt driver.StreamOptions) (driver
 // Close implements driver.Device.
 func (a *AXDevice) Close() error { return a.d.Close() }
 
+func (a *AXDevice) countCloses(c *inFlight) { a.d.countCloses(c) }
+
 // shotSource yields screenshots as frames, as often as the phone takes
 // them (0.35 to 0.75 s each over USB on an iPhone 13 mini), and less often
 // while the screen stays the same.
