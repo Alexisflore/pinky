@@ -3378,6 +3378,16 @@
       }
     }
   },
+  "companionKeptToast": "No reinstall needed: Pinky on {name} is up to date, and its data is kept",
+  "@companionKeptToast": {
+    "description": "A notice after the person confirmed reinstalling Pinky on the phone, which would have deleted the app's data, when the app took the new version in place after all (it was signed with the same key) or had it already: Pinky removed nothing, and the app's data on the phone (saved API keys, scheduled tasks, Activity, Memory and settings) is all still there. Shown instead of companionOnToast. name is the phone's name.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "Pixel 9"
+      }
+    }
+  },
   "companionPublicKeyBody": "Pinky on this phone is signed with an old key that is public, so anyone could make a fake update of it. Reinstall it soon: the new version is signed with Pinky's private key, so it is safe.",
   "@companionPublicKeyBody": {
     "description": "The Pinky on the phone card, when the installed app is signed with the key of the builds until 8 November 2026, which was public, and this Pinky carries the version signed with its private key: why to reinstall it soon. Android updates an app only with a version signed with the same key, so only a reinstall replaces it, which deletes the app's data on the phone: companionReinstallDeletes follows, and a Reinstall button, which asks to confirm. Keep it plain, not alarming. The card is in a narrow side panel."

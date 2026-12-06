@@ -77,6 +77,42 @@ func TestCompanionNewerElsewhereIsLeftToThePerson(t *testing.T) {
 	}
 }
 
+// TestCompanionReinstallInPlaceSaysDataKept: a Reinstall the person
+// confirmed, which would have deleted the app's data, that updated the app
+// in place after all, as its certificate showed the bundled key, says that
+// its data is kept, not merely that it is ready. An Install, and a Reinstall
+// where no app was installed, still say that it is ready.
+func TestCompanionReinstallInPlaceSaysDataKept(t *testing.T) {
+	kept, ready := locales.CompanionKeptToast("Pixel 9"), locales.CompanionOnToast("Pixel 9")
+	for _, c := range []struct {
+		name    string
+		cs      driver.CompanionState
+		replace bool
+		want    string
+	}{
+		{"Reinstall, in place", driver.CompanionOutdated, true, kept},
+		{"Install", driver.CompanionOutdated, false, ready},
+		{"Reinstall, none installed", driver.CompanionMissing, true, ready},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			ta := newTestApp(t, fakeapi.Companion)
+			ta.api.SetCompanion("pixel-9", c.cs)
+			ta.waitFor(t, "Pixel 9", func() bool { return ta.device("pixel-9") != nil })
+			ta.setUpCompanion(*ta.device("pixel-9"), c.replace)
+			ta.waitFor(t, "the install", func() bool { return ta.comp.installing["pixel-9"].IsZero() })
+			if !slices.Contains(ta.toasts, c.want) {
+				t.Errorf("toasts %q, want %q", ta.toasts, c.want)
+			}
+			if other := map[string]string{kept: ready, ready: kept}[c.want]; slices.Contains(ta.toasts, other) {
+				t.Errorf("toasts %q, and %q among them", ta.toasts, other)
+			}
+			if ta.comp.reinstalled["pixel-9"] || len(ta.api.Replaces()) != 0 || ta.comp.err["pixel-9"] != "" {
+				t.Errorf("reinstalled %v, reinstalls %v, error %q", ta.comp.reinstalled["pixel-9"], ta.api.Replaces(), ta.comp.err["pixel-9"])
+			}
+		})
+	}
+}
+
 // TestCompanionLineAndCheckupForNewerElsewhere: Settings › Phones and the
 // checkup say that the app is a newer build signed with another key, and the
 // checkup offers no button, as nothing Pinky does replaces it.

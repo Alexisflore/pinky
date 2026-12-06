@@ -538,6 +538,7 @@
   "phoneTasksHow": "設定のしかた",
   "phoneTasksGotIt": "OK",
   "companionOnToast": "{name} の Pinky の準備ができました",
+  "companionKeptToast": "再インストールは不要でした。{name} の Pinky は最新の版で、データもそのまま残っています",
   "companionPublicKeyBody": "このスマホの Pinky は公開されていた古い鍵で署名されており、誰でも偽の更新を作れます。早めに再インストールしてください。新しい版は Pinky の秘密鍵で署名されているので安全です。",
   "companionReinstall": "再インストール",
   "companionReinstallCancel": "キャンセル",

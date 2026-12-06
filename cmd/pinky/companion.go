@@ -129,14 +129,7 @@ func runCompanion(args []string) error {
 		if err != nil {
 			return companionInstallError(err, info.Name, true)
 		}
-		switch {
-		case res.Replaced:
-			fmt.Printf("Replaced Pinky on %s, which was signed with another key, which deleted its data on the phone, and checked that its service comes on.\n", info.Name)
-		case res.To == res.From:
-			fmt.Printf("%s already has this build of Pinky, and its service comes on.\n", info.Name)
-		default:
-			fmt.Printf("Installed Pinky on %s and checked that its service comes on.\n", info.Name)
-		}
+		fmt.Println(replaceOutcome(res, info.Name))
 	} else {
 		res, err := dev.SetUpCompanion(ctx, false)
 		if err != nil {
@@ -150,6 +143,22 @@ func runCompanion(args []string) error {
 	}
 	fmt.Println("Pinky turns the service on only while an agent works on the phone, and off again afterwards.")
 	return nil
+}
+
+// replaceOutcome says what a -replace that succeeded on phone did. Where it
+// removed nothing, as the app took this build in place after all or had it
+// already, it says that the app's data is kept: the person ran -replace
+// ready for the data to go.
+func replaceOutcome(res driver.CompanionReplace, phone string) string {
+	switch {
+	case res.Replaced:
+		return fmt.Sprintf("Replaced Pinky on %s, which was signed with another key, which deleted its data on the phone, and checked that its service comes on.", phone)
+	case res.From == "":
+		return fmt.Sprintf("Installed Pinky on %s and checked that its service comes on.", phone)
+	case res.To == res.From:
+		return fmt.Sprintf("%s already has this build of Pinky, and its service comes on. Nothing was removed: its data on the phone is kept.", phone)
+	}
+	return fmt.Sprintf("Updated Pinky on %s in place, as it needed no reinstall, so its data on the phone is kept, and checked that its service comes on.", phone)
 }
 
 // companionInstallError adds to the error of an install on phone, with

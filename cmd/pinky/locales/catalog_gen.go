@@ -9997,6 +9997,30 @@ func (msgs Messages) CompanionOnToast(name string) string {
 	return Catalog.Format(msgs.locale, "companionOnToast", map[string]any{"name": name})
 }
 
+// CompanionKeptToast says "No reinstall needed: Pinky on {name} is up to date, and its data is kept"
+// in the language the app shows.
+//
+// A notice after the person confirmed reinstalling Pinky on the phone,
+// which would have deleted the app's data, when the app took the new
+// version in place after all (it was signed with the same key) or had it
+// already: Pinky removed nothing, and the app's data on the phone (saved
+// API keys, scheduled tasks, Activity, Memory and settings) is all still
+// there. Shown instead of companionOnToast. name is the phone's name.
+func CompanionKeptToast(name string) string { return In(i18n.Locale()).CompanionKeptToast(name) }
+
+// CompanionKeptToast says "No reinstall needed: Pinky on {name} is up to date, and its data is kept"
+// in the language of msgs.
+//
+// A notice after the person confirmed reinstalling Pinky on the phone,
+// which would have deleted the app's data, when the app took the new
+// version in place after all (it was signed with the same key) or had it
+// already: Pinky removed nothing, and the app's data on the phone (saved
+// API keys, scheduled tasks, Activity, Memory and settings) is all still
+// there. Shown instead of companionOnToast. name is the phone's name.
+func (msgs Messages) CompanionKeptToast(name string) string {
+	return Catalog.Format(msgs.locale, "companionKeptToast", map[string]any{"name": name})
+}
+
 // CompanionPublicKeyBody says "Pinky on this phone is signed with an old key that is public, so anyone could make a fake update of it. Reinstall it …"
 // in the language the app shows.
 //

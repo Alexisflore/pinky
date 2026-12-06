@@ -538,6 +538,7 @@
   "phoneTasksHow": "如何设置",
   "phoneTasksGotIt": "知道了",
   "companionOnToast": "{name} 上的 Pinky 已就绪",
+  "companionKeptToast": "无需重新安装：{name} 上的 Pinky 已是最新版本，数据都保留着",
   "companionPublicKeyBody": "这台手机上的 Pinky 是用一把公开的旧密钥签名的，谁都能用它做一个冒充的更新。建议尽快重新安装：新版改用 Pinky 的私有密钥签名，是安全的。",
   "companionReinstall": "重新安装",
   "companionReinstallCancel": "取消",

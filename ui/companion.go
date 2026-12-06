@@ -342,6 +342,12 @@ func (a *app) setUpCompanion(d gateway.DeviceView, replace bool) {
 			case err != nil:
 				st.err[id] = companionError(err, a.chk.family[id], timedOut)
 				st.failure[id] = err.Error()
+			case !reinstalled && replace && res.From != "":
+				// The person confirmed a reinstall, which would have deleted
+				// the app's data, and the app took the bundled build in place
+				// after all (its certificate showed the bundled key), or had
+				// it already: nothing was removed, which the toast says.
+				a.toasts = append(a.toasts, locales.CompanionKeptToast(name))
 			case !reinstalled:
 				a.toasts = append(a.toasts, locales.CompanionOnToast(name))
 			}

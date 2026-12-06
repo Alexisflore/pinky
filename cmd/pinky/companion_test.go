@@ -93,6 +93,28 @@ func TestCompanionInstallError(t *testing.T) {
 	}
 }
 
+// TestReplaceOutcome: a -replace that removed nothing, as the app took this
+// build in place or had it already, says that the app's data is kept; one
+// that replaced the app says that its data was deleted.
+func TestReplaceOutcome(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		res  driver.CompanionReplace
+		want string
+		not  string
+	}{
+		{"replaced", driver.CompanionReplace{From: "0.1.0 (75)", To: "0.1.0 (130)", Replaced: true}, "which deleted its data on the phone", "kept"},
+		{"in place", driver.CompanionReplace{From: "0.1.0 (75)", To: "0.1.0 (130)"}, "Updated Pinky on Pixel 9 in place, as it needed no reinstall, so its data on the phone is kept", "deleted"},
+		{"had it", driver.CompanionReplace{From: "0.1.0 (130)", To: "0.1.0 (130)"}, "Nothing was removed: its data on the phone is kept", "deleted"},
+		{"installed afresh", driver.CompanionReplace{To: "0.1.0 (130)"}, "Installed Pinky on Pixel 9 and checked that its service comes on.", "kept"},
+	} {
+		got := replaceOutcome(c.res, "Pixel 9")
+		if !strings.Contains(got, c.want) || strings.Contains(got, c.not) {
+			t.Errorf("%s: %q, want %q in it and not %q", c.name, got, c.want, c.not)
+		}
+	}
+}
+
 func TestPickAndroid(t *testing.T) {
 	mi := driver.Info{ID: "3e8be48e", Name: "Mi 10 Pro", State: driver.StateOnline}
 	pixel := driver.Info{ID: "FA6C20303860", Name: "Pixel", State: driver.StateOnline}
