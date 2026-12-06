@@ -54,9 +54,15 @@ const (
 // raxPhone is a fake remoteAXService. It answers deviceAPIVersion, takes
 // clientNeedsAccessibility:, and on NO lets the session go as a phone does,
 // by closing the connection, bye later (never while bye is negative). With
-// ask set it first asks the host hostAPIVersion, and goes on only once the
+// answer set it first answers a NO that asks for an answer, as phones do.
+// With ask set it asks the host hostAPIVersion, and goes on only once the
 // host answered.
 type raxPhone struct {
+	// set before the phone serves
+	answer    bool
+	answerErr bool   // with answer: the answer to NO is an error
+	onVersion func() // called as deviceAPIVersion arrives, before the answer
+
 	mu     sync.Mutex
 	bye    time.Duration
 	ask    bool
@@ -83,6 +89,7 @@ type raxPhoneConn struct {
 	closing   bool   // the phone closes the connection
 	hostFirst bool   // the host closed the connection while the phone held it
 
+	gotYes   chan struct{} // closed when the first YES arrived
 	gotNo    chan struct{} // closed when NO arrived
 	answered chan struct{} // closed when the host answered hostAPIVersion
 	ended    chan struct{} // closed when the connection ended, for the phone too
@@ -96,7 +103,7 @@ type raxPhoneSaw struct {
 }
 
 func (p *raxPhone) serve(c net.Conn) {
-	pc := &raxPhoneConn{c: c, gotNo: make(chan struct{}), answered: make(chan struct{}), ended: make(chan struct{})}
+	pc := &raxPhoneConn{c: c, gotYes: make(chan struct{}), gotNo: make(chan struct{}), answered: make(chan struct{}), ended: make(chan struct{})}
 	p.mu.Lock()
 	p.conns = append(p.conns, pc)
 	if p.added == nil {
@@ -137,6 +144,9 @@ func (p *raxPhone) serve(c net.Conn) {
 		}
 		switch sel, _ := msg.Payload[0].(string); sel {
 		case "deviceAPIVersion":
+			if p.onVersion != nil {
+				p.onVersion()
+			}
 			pc.reply(msg, uint64(26))
 		case "clientNeedsAccessibility:":
 			yes, err := needsArg(msg)
@@ -144,9 +154,20 @@ func (p *raxPhone) serve(c net.Conn) {
 				panic(err)
 			}
 			pc.mu.Lock()
+			firstYes := yes && !slices.Contains(pc.needs, true)
 			pc.needs = append(pc.needs, yes)
 			pc.mu.Unlock()
+			if firstYes {
+				close(pc.gotYes)
+			}
 			if !yes {
+				switch {
+				case !p.answer || !msg.ExpectsReply:
+				case p.answerErr:
+					pc.answerErr(msg, "refused")
+				default:
+					pc.send(dtx.BuildAckMessage(msg), nil) // a void method's answer
+				}
 				close(pc.gotNo)
 				go p.letGo(pc)
 			}
@@ -186,6 +207,15 @@ func (pc *raxPhoneConn) reply(to dtx.Message, v any) {
 		panic(err)
 	}
 	pc.send(dtx.Encode(to.Identifier, to.ConversationIndex+1, to.ChannelCode, false, dtx.ResponseWithReturnValueInPayload, payload, dtx.NewPrimitiveDictionary()))
+}
+
+// answerErr answers to with an error.
+func (pc *raxPhoneConn) answerErr(to dtx.Message, why string) {
+	payload, err := nskeyedarchiver.ArchiveBin(why)
+	if err != nil {
+		panic(err)
+	}
+	pc.send(dtx.Encode(to.Identifier, to.ConversationIndex+1, to.ChannelCode, false, dtx.DtxTypeError, payload, dtx.NewPrimitiveDictionary()))
 }
 
 // letGo ends the session after NO, as the phone was set to.
@@ -244,6 +274,17 @@ func (pc *raxPhoneConn) saw(t *testing.T) raxPhoneSaw {
 	pc.mu.Lock()
 	defer pc.mu.Unlock()
 	return raxPhoneSaw{needs: slices.Clone(pc.needs), version: pc.version, hostFirst: pc.hostFirst}
+}
+
+// waitYes waits for the phone to have read the host's YES, which the host
+// sends without waiting for it to arrive.
+func (pc *raxPhoneConn) waitYes(t *testing.T) {
+	t.Helper()
+	select {
+	case <-pc.gotYes:
+	case <-time.After(testWait):
+		t.Fatal("the phone got no YES")
+	}
 }
 
 func (pc *raxPhoneConn) waitNo(t *testing.T) {
@@ -607,11 +648,14 @@ func testDeviceOn(udid string, ph *tunnelPhone) *Device {
 	return &Device{info: driver.Info{ID: udid}, l: l, done: make(chan struct{}), openedAt: time.Now()}
 }
 
-// Close tells the phone the client no longer needs accessibility (NO) and
-// waits for the phone to close the connection, which is how it lets the
-// session go, before it closes it. Nothing is then kept to end later. The
-// old Close closed the connection right after NO: the phone found the host
-// gone while it still held the session.
+// Close tells the phone the client no longer needs accessibility (NO) and,
+// from a phone that does not answer the NO, waits for the phone to close
+// the connection, which is how it lets the session go, before it closes
+// it. Nothing is then kept to end later. The old Close closed the
+// connection right after NO: the phone found the host gone while it still
+// held the session. A goodbye that waited for the answer alone (PR #284's)
+// would sit out byeWait here, and take the session for one left on the
+// phone.
 func TestRAXCloseWaitsForGoodbye(t *testing.T) {
 	udid, _ := raxTestUDID(t)
 	newFakeAXD(t, map[uint64]string{321: testAXAuditd})
@@ -642,10 +686,10 @@ func TestRAXCloseWaitsForGoodbye(t *testing.T) {
 	}
 }
 
-// A phone that does not close the connection after NO holds Close up for
-// byeWait at most. Close then logs it, and remembers the axauditd that
-// served the session; the next session on that phone ends that axauditd
-// before it connects, and the one after does not.
+// A phone that neither answers the NO nor closes the connection holds Close
+// up for byeWait at most. Close then logs it, and remembers the axauditd
+// that served the session; the next session on that phone ends that
+// axauditd before it connects, and the one after does not.
 func TestRAXSilentGoodbyeEndsDaemonBeforeNextSession(t *testing.T) {
 	udid, logs := raxTestUDID(t)
 	events := &eventLog{}
@@ -711,6 +755,118 @@ func TestRAXAnswersHostAPIVersionDuringGoodbye(t *testing.T) {
 	}
 	if o, ok := orphanOf(udid); ok {
 		t.Errorf("evidence after a goodbye: %+v", o)
+	}
+}
+
+// A phone answers the NO (within a millisecond, by PR #284's author's log)
+// and may leave the connection to the host. Close takes the answer as the
+// goodbye: it closes the connection itself, long before byeWait, and keeps
+// nothing to end later. A goodbye that waited for the phone to close the
+// connection sat out byeWait here and took the session for one left on
+// the phone, so the next session would have ended an axauditd for nothing.
+func TestRAXGoodbyeEndsAtTheAnswer(t *testing.T) {
+	udid, logs := raxTestUDID(t)
+	newFakeAXD(t, map[uint64]string{321: testAXAuditd})
+	phone := &raxPhone{answer: true, bye: -1}
+	s := dialTestRAX(t, listenRAX(t, udid, phone))
+	pc := phone.conn(t, 0)
+	waitDaemonRead(t, s)
+
+	s.byeWait = testWait // the answer, not the bound, is to end the wait
+	start := time.Now()
+	s.Close()
+	took := time.Since(start)
+	saw := pc.saw(t) // the phone never closes it: the host must
+	if !slices.Equal(saw.needs, []bool{true, false}) {
+		t.Fatalf("clientNeedsAccessibility: %v", saw.needs)
+	}
+	if !saw.hostFirst {
+		t.Error("the phone closed the connection, not the host")
+	}
+	if took >= s.byeWait/2 {
+		t.Errorf("Close took %s: it did not end at the phone's answer", took)
+	}
+	if o, ok := orphanOf(udid); ok {
+		t.Errorf("evidence after an answered goodbye: %+v", o)
+	}
+	if strings.Contains(logs.String(), "did not end the session") {
+		t.Errorf("a warning after an answered goodbye:\n%s", logs)
+	}
+}
+
+// A phone that answers the NO with an error did not take it: Close waits on
+// for the phone to close the connection, and when it does not within
+// byeWait, logs it and remembers the session, as for a phone that answers
+// nothing.
+func TestRAXGoodbyeAnsweredWithAnError(t *testing.T) {
+	udid, logs := raxTestUDID(t)
+	newFakeAXD(t, map[uint64]string{321: testAXAuditd})
+	phone := &raxPhone{answer: true, answerErr: true, bye: -1}
+	s := dialTestRAX(t, listenRAX(t, udid, phone))
+	waitDaemonRead(t, s)
+
+	s.byeWait = 300 * time.Millisecond
+	start := time.Now()
+	s.Close()
+	if took := time.Since(start); took < s.byeWait {
+		t.Errorf("Close took %s: it took the error for a goodbye", took)
+	}
+	if !strings.Contains(logs.String(), "remoteAXService did not end the session") {
+		t.Errorf("no warning in\n%s", logs)
+	}
+	if o, ok := orphanOf(udid); !ok || o.pid != 321 {
+		t.Errorf("evidence %+v, %v", o, ok)
+	}
+}
+
+// A session whose connection already ended says goodbye without waiting:
+// no answer can come any more, and the phone that closed the connection let
+// the session go. When the reader stopped on bytes it could not read, the
+// stream may still be up, so the phone is still told NO. Nothing is kept to
+// end later either way. A goodbye that watched only for the answer and the
+// bound (PR #284's) sat out byeWait on such a session, and took it for one
+// left on the phone.
+func TestRAXCloseAfterTheConnectionEnded(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		end  func(pc *raxPhoneConn)
+		want []bool // what the phone was told
+	}{
+		{"the phone closed it", (*raxPhoneConn).drop, []bool{true}},
+		{"the reader gave up", func(pc *raxPhoneConn) { pc.send(make([]byte, 32), nil) }, []bool{true, false}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			udid, logs := raxTestUDID(t)
+			newFakeAXD(t, map[uint64]string{321: testAXAuditd})
+			phone := &raxPhone{bye: -1}
+			s := dialTestRAX(t, listenRAX(t, udid, phone))
+			pc := phone.conn(t, 0)
+			waitDaemonRead(t, s)
+
+			pc.waitYes(t) // or the phone may end the connection before it reads YES
+			tc.end(pc)
+			select {
+			case <-s.conn.Closed():
+			case <-time.After(testWait):
+				t.Fatal("the session did not see its connection end")
+			}
+			s.byeWait = testWait
+			start := time.Now()
+			s.Close()
+			took := time.Since(start)
+			if saw := pc.saw(t); !slices.Equal(saw.needs, tc.want) {
+				t.Errorf("clientNeedsAccessibility: %v, want %v", saw.needs, tc.want)
+			}
+			if took >= s.byeWait/2 {
+				t.Errorf("Close took %s on a connection that had ended", took)
+			}
+			if o, ok := orphanOf(udid); ok {
+				t.Errorf("evidence: %+v", o)
+			}
+			if strings.Contains(logs.String(), "did not end the session") {
+				t.Errorf("a warning:\n%s", logs)
+			}
+		})
 	}
 }
 
@@ -914,6 +1070,52 @@ func TestDeviceSaysGoodbyeBeforeTunnelCloses(t *testing.T) {
 				t.Errorf("evidence after a goodbye: %+v", o)
 			}
 		})
+	}
+}
+
+// A session raxReady dialed while its device closed, which Close did not
+// see, says goodbye with svcMu free, as Close's own does: the other services
+// do not wait for the phone. raxReady used to close it under svcMu.
+func TestRAXReadyGoodbyeAfterCloseDuringDial(t *testing.T) {
+	udid, _ := raxTestUDID(t)
+	newFakeAXD(t, map[uint64]string{321: testAXAuditd})
+	ph := newTunnelPhone(t, udid)
+	d := testDeviceOn(udid, ph)
+	var svc atomic.Int32 // 1: svcMu free as the phone got NO; 2: held
+	phone := &raxPhone{bye: 100 * time.Millisecond,
+		onVersion: func() { // Close's turn at svcMu came and went
+			d.mu.Lock()
+			d.closed = true
+			d.mu.Unlock()
+		},
+		onNo: func() {
+			if d.svcMu.TryLock() {
+				d.svcMu.Unlock()
+				svc.Store(1)
+			} else {
+				svc.Store(2)
+			}
+		}}
+	ph.listen(t, raxTestPort, phone.serve)
+	t.Cleanup(phone.closeAll)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*testWait)
+	defer cancel()
+	if _, err := d.raxReady(ctx); !errors.Is(err, driver.ErrOffline) {
+		t.Fatalf("raxReady: %v", err)
+	}
+	saw := phone.conn(t, 0).saw(t)
+	if !slices.Equal(saw.needs, []bool{true, false}) || saw.hostFirst {
+		t.Fatalf("the phone saw %+v", saw)
+	}
+	if svc.Load() != 1 {
+		t.Error("svcMu was held while the phone said goodbye")
+	}
+	if d.rax != nil {
+		t.Error("the closed device kept the session")
+	}
+	if o, ok := orphanOf(udid); ok {
+		t.Errorf("evidence after a goodbye: %+v", o)
 	}
 }
 

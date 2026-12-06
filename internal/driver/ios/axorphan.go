@@ -17,13 +17,13 @@ import (
 // axauditd exits (GitHub issue #283). A session ends with the client's
 // goodbye (raxSession.Close). One that ended without a goodbye the phone
 // confirmed may be left on it: the connection or the tunnel broke under it,
-// or the phone did not close the connection within raxByeWait. Pinky then
-// remembers which axauditd served it (noteOrphan), and before it opens the
-// next session on that phone it ends that axauditd, if it still runs,
-// through DVT's process control (endOrphan); launchd starts a new one for
-// the next client. Without such evidence Pinky never ends axauditd. The
-// evidence lasts as long as Pinky runs. docs/notes/ios.md, "Sessions left on
-// the phone", has the reasons.
+// or within raxByeWait the phone neither answered the NO nor closed the
+// connection. Pinky then remembers which axauditd served it (noteOrphan),
+// and before it opens the next session on that phone it ends that
+// axauditd, if it still runs, through DVT's process control (endOrphan);
+// launchd starts a new one for the next client. Without such evidence
+// Pinky never ends axauditd. The evidence lasts as long as Pinky runs.
+// docs/notes/ios.md, "Sessions left on the phone", has the reasons.
 
 const (
 	// orphanTimeout bounds each exchange with the phone that reading
