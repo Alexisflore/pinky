@@ -8,6 +8,7 @@ What changed for people in each release of Pinky, newest first. A version is the
 - When another program's adb server can't reach phones on your network and nothing is using it, Pinky now restarts it by itself and connects your phones on Wi-Fi again.
 - Android phones on Wi-Fi that this computer's adb server can't reach now say so on their page and in the list.
 - Their page and Checkup offer Restart adb server…, which asks first, since it disconnects the other phones and programs using the server.
+- An iPhone on iOS 27 no longer stays slow after Pinky leaves it idle or quits: Pinky now ends its screen-reading session on the phone properly, and when the connection was cut off (Wi-Fi dropped, the computer slept), it clears the session left on the phone the next time it connects. Thanks @TeamBreakerr for the detailed report and @Jackzigen for the first fix.
 
 ## 2026.1206.11 (2026-12-06)
 
