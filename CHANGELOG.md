@@ -2,7 +2,7 @@
 
 What changed for people in each release of Pinky, newest first. A version is the release's date in Asia/Shanghai and that day's count: 2026.1107.2 is the second release of 7 November 2026. Notes wait under "Unreleased" until the next release takes them; see [docs/RELEASING.md](docs/RELEASING.md).
 
-## Unreleased
+## 2026.1206.9 (2026-12-06)
 
 - pinky.log, which Help › Send Feedback… attaches, now also records failed update checks, Pinky's updates and the restarts for them, a missing FFmpeg, a menu bar icon, notification or Stop all shortcut that could not be set up, payments a scheduled task could not deny, and apps installed on an iPhone from the computer.
 
