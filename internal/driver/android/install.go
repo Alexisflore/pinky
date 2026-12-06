@@ -305,6 +305,13 @@ func (d *Device) installCompanionAPK(ctx context.Context, c *companion.Client, a
 	if before.SignedElsewhere(bundled) {
 		err = errSignedElsewhere
 	} else {
+		// The app's process goes away during the install: close the
+		// driver's link to it first, as UpdateCompanion does, while the app
+		// still answers. Closed afterwards, with the new process still
+		// starting, nobody would answer that Pinky on the phone keeps the
+		// service on, and the service would go off, and on-phone mode with
+		// it.
+		d.companionOff("updating the app")
 		err = c.Install(ctx, apk)
 	}
 	if errors.Is(err, errSignedElsewhere) || err != nil && strings.Contains(err.Error(), "INSTALL_FAILED_UPDATE_INCOMPATIBLE") {

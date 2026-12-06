@@ -19,7 +19,9 @@ type CompanionUpdate struct {
 	// with which anyone could sign an update of it.
 	Replaced, OldPublicKey bool
 	// ServiceOn: the app's accessibility service is on afterwards. An
-	// update leaves it off: it comes on while an agent works on the phone.
+	// update leaves it off, as the end of a task does: it comes on while an
+	// agent works on the phone. What the end of a task leaves on, such as
+	// a service Pinky on the phone keeps on (on-phone mode), stays on.
 	ServiceOn bool
 }
 

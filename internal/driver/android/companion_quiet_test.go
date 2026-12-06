@@ -22,7 +22,8 @@ import (
 // quietPhone plays a phone with Pinky on the phone for the driver: its
 // accessibility setting, its package manager, and the app's socket, which
 // answers while the service is listed and drops every connection when it
-// stops being listed, as the service does when it is turned off.
+// stops being listed, as the service does when it is turned off; the app
+// then forgets on-phone mode too.
 type quietPhone struct {
 	t  *testing.T
 	ln net.Listener
@@ -44,6 +45,7 @@ type quietPhone struct {
 	onPhone    bool                     // ping's on_phone
 	claimSubs  []net.Conn               // connections subscribed to claim events
 	wmu        map[net.Conn]*sync.Mutex // serializes writes to a connection
+	downUntil  time.Time                // the app's process is starting again (restart)
 	// reply answers a request instead of the defaults when it returns a
 	// result or an error.
 	reply func(req map[string]any) (any, *companion.Error)
@@ -91,6 +93,17 @@ func (p *quietPhone) dropAll() {
 	p.conns = map[net.Conn]bool{}
 }
 
+// restart plays the app's process going away and starting again, as an
+// update in place does: every connection drops, and the new process
+// answers once down has passed. Its service stays listed, and it keeps
+// its settings, on-phone mode among them.
+func (p *quietPhone) restart(down time.Duration) {
+	p.mu.Lock()
+	p.downUntil = time.Now().Add(down)
+	p.mu.Unlock()
+	p.dropAll()
+}
+
 func (p *quietPhone) serve() {
 	for {
 		c, err := p.ln.Accept()
@@ -98,7 +111,7 @@ func (p *quietPhone) serve() {
 			return
 		}
 		p.mu.Lock()
-		on := p.listedLocked()
+		on := p.listedLocked() && !time.Now().Before(p.downUntil)
 		if on {
 			p.conns[c] = true
 			p.wmu[c] = &sync.Mutex{}
@@ -231,7 +244,10 @@ func (p *quietPhone) Shell(_ context.Context, cmd string) (string, error) {
 		return "", fmt.Errorf("quietPhone: unexpected shell %q", cmd)
 	}
 	if !p.listedLocked() {
-		go p.dropAll() // the service unbinds
+		// The service unbinds, and the app forgets on-phone mode with its
+		// other settings.
+		p.onPhone = false
+		go p.dropAll()
 	}
 	return "", nil
 }

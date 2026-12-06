@@ -18,11 +18,12 @@ import (
 // be updated in place: it is turned off, uninstalled (Pinky's own package
 // only) and replaced. Either way the service is off afterwards, as after
 // any task: Pinky turns it on while an agent works on the phone, and the
-// person may be using the phone now. On a phone where only the person can
-// turn it on (manual), an update in place leaves one they turned on on.
-// It refuses with driver.ErrNeedsPerson when the phone would show a dialog
-// (Google Play Protect checks adb installs), and does nothing while the
-// driver has the service on.
+// person may be using the phone now. An update in place leaves it on where
+// the end of a task would: Pinky on the phone keeps it on (on-phone mode),
+// another client uses it, or the person turned it on on a phone where only
+// they can (manual). It refuses with driver.ErrNeedsPerson when the phone
+// would show a dialog (Google Play Protect checks adb installs), and does
+// nothing while the driver has the service on.
 func (d *Device) UpdateCompanion(ctx context.Context) (driver.CompanionUpdate, error) {
 	var res driver.CompanionUpdate
 	c := d.newCompanion()
@@ -81,9 +82,14 @@ func (d *Device) UpdateCompanion(ctx context.Context) (driver.CompanionUpdate, e
 	k.retryAt = time.Time{}
 	k.mu.Unlock()
 	// Android keeps a service listed across an update of the same package
-	// and binds the new build: one that an older Pinky kept on for good
-	// goes off, unless another client uses it, or the person turned it on
-	// on a phone where only they can (manual), where it stays on.
+	// and binds the new build, which reads on-phone mode back before it
+	// answers. One that an older Pinky kept on for good goes off, unless
+	// it stays on as at the end of a task (companionKept): Pinky on the
+	// phone keeps it on (on-phone mode, which turning it off would turn off
+	// too), or another client uses it. The new build answers before Pinky
+	// on the phone's core connects to it again, so only on-phone mode
+	// itself tells that it is on. On a phone where only the person can
+	// turn it on (manual), one they turned on stays on.
 	if listed, err := c.Enabled(ctx); err == nil && listed {
 		if d.companionManualPhone() {
 			if answers(ctx, c, 10*time.Second) {
@@ -91,8 +97,9 @@ func (d *Device) UpdateCompanion(ctx context.Context) (driver.CompanionUpdate, e
 			}
 			res.ServiceOn = true
 			d.cfg.logf("android: %s: leaving on the updated companion's service, which the person turned on on a phone where only they can", d.info.ID)
-		} else if answers(ctx, c, 10*time.Second) && companionPeers(ctx, c) {
+		} else if why := keptAfterUpdate(ctx, c); why != "" {
 			res.ServiceOn = true
+			d.cfg.logf("android: %s: %s; leaving the updated companion's service on", d.info.ID, why)
 		} else if err := c.ForceDisable(ctx); err != nil {
 			d.cfg.logf("android: %s: turning the updated companion's service off: %v", d.info.ID, err)
 			res.ServiceOn = true
@@ -100,6 +107,15 @@ func (d *Device) UpdateCompanion(ctx context.Context) (driver.CompanionUpdate, e
 	}
 	d.cfg.logf("android: %s: updated the companion %s -> %s (replaced: %v)", d.info.ID, res.From, res.To, res.Replaced)
 	return res, nil
+}
+
+// keptAfterUpdate waits up to 10 s for the updated app's service to answer
+// and says why it stays on (companionKept), or "" when it goes off.
+func keptAfterUpdate(ctx context.Context, c *companion.Client) string {
+	if !answers(ctx, c, 10*time.Second) {
+		return ""
+	}
+	return companionKept(ctx, c)
 }
 
 // answers waits up to max for the companion app's service to answer.
