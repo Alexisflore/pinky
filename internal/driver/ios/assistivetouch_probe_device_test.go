@@ -5,6 +5,7 @@ package ios
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"image/png"
 	"os"
@@ -32,6 +33,71 @@ func atSeconds(def int) int {
 // looks at a running assistivetouchd find neither it nor the menu.
 const atStartHold = time.Minute
 
+// atReopenEvery is how often atPhone.follow tries to open the phone, at
+// most.
+const atReopenEvery = 10 * time.Second
+
+// atPhone is the phone a test opened to wait for the person on, and to read
+// once they are done. usbmuxd lists a phone that comes back, as after its
+// USB link dropped for a moment, under a new entry, and a Device keeps the
+// entry it was opened through, whose calls then fail ("no such device",
+// usbmuxd's code 2). On 2026-12-06 the iPhone 13 mini on a cable was listed
+// under a new entry several times in an hour, and each time the wait's
+// calls failed until it ran out. Pinky's gateway opens a phone again once
+// its calls fail with driver.ErrOffline; follow does the same for the
+// tests, and also when usbmuxd lists the phone anew.
+type atPhone struct {
+	t     *testing.T
+	info  driver.Info
+	d     *Device   // the phone, once open
+	tried time.Time // when follow last tried to open it
+	err   error     // why that try failed
+}
+
+// atOpen returns the phone to open for a test (follow opens it), which is
+// closed when the test ends.
+func atOpen(t *testing.T, info driver.Info) *atPhone {
+	p := &atPhone{t: t, info: info}
+	t.Cleanup(func() {
+		if p.d != nil {
+			p.d.Close()
+		}
+	})
+	return p
+}
+
+// follow opens the phone: the first time, and again when usbmuxd lists it
+// under another entry than the one it was opened through, or when err, a
+// call's on it, is driver.ErrOffline (its tunnel stopped). It tries at most
+// once in atReopenEvery, and closes the phone it opened before once a new
+// one is open. It reports whether it opened the phone, so that the caller
+// drops what it holds from the one before, and an error when usbmuxd does
+// not list the phone or the last try failed.
+func (p *atPhone) follow(ctx context.Context, err error) (bool, error) {
+	e, lerr := findEntry(p.info.ID, p.info.Connection == "wifi")
+	if lerr != nil {
+		return false, lerr
+	}
+	if p.d != nil && e.DeviceID == p.d.cur().base.DeviceID && !errors.Is(err, driver.ErrOffline) {
+		return false, nil
+	}
+	if time.Since(p.tried) >= atReopenEvery {
+		p.tried = time.Now()
+		d, oerr := Open(ctx, p.info)
+		if oerr == nil {
+			if p.d != nil {
+				p.d.Close()
+			}
+			p.d, p.err = d, nil
+			b := d.cur().base
+			p.t.Logf("opened the phone through usbmuxd's entry %d (%s)", b.DeviceID, b.Properties.ConnectionType)
+			return true, nil
+		}
+		p.err = fmt.Errorf("open the phone: %w", oerr)
+	}
+	return false, p.err
+}
+
 // atDevice opens the phone for a look at AssistiveTouch that takes secs,
 // once the phone is connected and unlocked and runs assistivetouchd. It
 // returns a context for the look, the phone, its processes and
@@ -43,13 +109,16 @@ const atStartHold = time.Minute
 // With shown, a look that finds neither the button nor the menu holds the
 // start until one finds either, for up to atStartHold, after which it goes
 // ahead, as the look may be what is wrong; a look that cannot tell, as on a
-// phone that does not answer for assistivetouchd, does not hold it.
+// phone that does not answer for assistivetouchd, does not hold it. Calls
+// that fail meanwhile are logged and do not end the wait, and the phone is
+// opened again when usbmuxd lists it under a new entry (atPhone.follow); a
+// wait that runs out says the last round's error, or <nil>.
 // PINKY_CONN ("wifi") opens it over that connection, as
 // TestDeviceCaptureWait. The session is its own, not testDevice's, so that
 // TestMain presses nothing afterwards: the tests press Home themselves,
 // unless the phone locked, and a wait that ends without AssistiveTouch
 // leaves the phone as it was, locked or in use for something else.
-func atDevice(t *testing.T, secs int, shown bool) (context.Context, *Device, map[uint64]string, int) {
+func atDevice(t *testing.T, secs int, shown bool) (context.Context, *atPhone, map[uint64]string, int) {
 	t.Helper()
 	id := os.Getenv("PINKY_DEVICE")
 	if id == "" {
@@ -57,62 +126,61 @@ func atDevice(t *testing.T, secs int, shown bool) (context.Context, *Device, map
 	}
 	wait, _ := time.ParseDuration(os.Getenv("PINKY_PROBE_WAIT"))
 	ctx := ctxFor(t, wait+time.Duration(secs+120)*time.Second)
-	conn := os.Getenv("PINKY_CONN")
-	for until := time.Now().Add(wait); ; time.Sleep(2 * time.Second) {
-		_, err := findEntry(id, conn == "wifi")
-		if err == nil {
-			break
-		}
-		if time.Now().After(until) {
-			t.Fatal(err)
-		}
-	}
-	d, err := Open(ctx, driver.Info{ID: id, Platform: driver.IOS, Connection: conn})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { d.Close() })
+	ph := atOpen(t, driver.Info{ID: id, Platform: driver.IOS, Connection: os.Getenv("PINKY_CONN")})
 	var (
 		looked int        // the assistivetouchd looked at
 		app    *axpObject // its element
 		held   time.Time  // since when looks at it found neither the button nor the menu
+		err    error      // the last round's, nil when it read what it needed
+		logged string     // the error logged last
 	)
 	for until := time.Now().Add(wait); ; time.Sleep(2 * time.Second) {
-		pid := 0
+		pid, locked := 0, false
 		var procs map[uint64]string
-		locked, lerr := d.Locked(ctx)
-		if lerr == nil && !locked {
-			if procs, err = d.processPaths(ctx); err != nil {
-				t.Fatal(err)
+		opened, ferr := ph.follow(ctx, err)
+		if err = ferr; err == nil {
+			locked, err = ph.d.Locked(ctx)
+		}
+		if err == nil && !locked {
+			procs, err = ph.d.processPaths(ctx)
+		}
+		switch {
+		case err == nil:
+			logged = ""
+		case err.Error() != logged:
+			logged = err.Error()
+			t.Logf("waiting for the phone: %v", err)
+		}
+		for p, exe := range procs {
+			if strings.HasSuffix(exe, assistiveTouchExe) {
+				pid = int(p)
 			}
-			for p, exe := range procs {
-				if strings.HasSuffix(exe, assistiveTouchExe) {
-					pid = int(p)
-				}
-			}
+		}
+		if opened {
+			app = nil // the element of the session before
 		}
 		if pid != looked {
 			looked, app, held = pid, nil, time.Time{}
 		}
 		if pid != 0 && !shown {
-			return ctx, d, procs, pid
+			return ctx, ph, procs, pid
 		}
 		if pid != 0 {
-			state, what := atLookNow(ctx, d, pid, &app)
+			state, what := atLookNow(ctx, ph.d, pid, &app)
 			switch {
 			case state != atLookOff:
 				t.Logf("assistivetouchd (process %d): %s", pid, what)
-				return ctx, d, procs, pid
+				return ctx, ph, procs, pid
 			case held.IsZero():
 				held = time.Now()
 				t.Logf("assistivetouchd (process %d) runs, but %s: waiting up to %v for AssistiveTouch's button", pid, what, atStartHold)
 			case time.Since(held) >= atStartHold:
 				t.Logf("assistivetouchd (process %d): looks found neither the button nor the menu for %v (%s): going ahead, as the look may be what is wrong", pid, atStartHold, what)
-				return ctx, d, procs, pid
+				return ctx, ph, procs, pid
 			}
 		}
 		if time.Now().After(until) {
-			t.Fatalf("locked %v (%v), or assistivetouchd is not running or shows nothing: unlock the phone and turn AssistiveTouch on first", locked, lerr)
+			t.Fatalf("locked %v (%v), or assistivetouchd is not running or shows nothing: unlock the phone and turn AssistiveTouch on first", locked, err)
 		}
 	}
 }
@@ -187,7 +255,8 @@ func atLookNow(ctx context.Context, d *Device, pid int, app **axpObject) (atLook
 // locked, and never touches the button or its menu.
 func TestDeviceAssistiveTouchProbe(t *testing.T) {
 	secs := atSeconds(60)
-	ctx, d, procs, atPID := atDevice(t, secs, false)
+	ctx, ph, procs, atPID := atDevice(t, secs, false)
+	d := ph.d
 	w := probeOut(t, "assistivetouch.txt")
 	for pid, exe := range procs {
 		if strings.Contains(exe, "Assistive") || strings.Contains(exe, "AccessibilityUIServer") {
@@ -270,16 +339,19 @@ func TestDeviceAssistiveTouchProbe(t *testing.T) {
 //
 // With PINKY_AT_TAP=1 it taps the 7 as the read lists it, at its centre,
 // once: when two reads in a row put the button at one place over part of
-// the 7, the menu is closed, and that centre lies 10 points or more from
-// the button. The next read must find the menu closed and a 7 more in the
+// the 7, the menu is closed, and that centre lies 10 points and 30 pixels
+// or more from the button. The next read must find the menu closed and a 7 more in the
 // display. It never touches the button or its menu, and presses Home at
 // the end unless the phone locked.
 //
 // It logs how long the reads took and how many listed AssistiveTouch, and
-// at the end what AssistiveTouch's look adds to a read (atTiming).
+// at the end what AssistiveTouch's look adds to a read (atTiming). A read
+// that fails is logged, and the reads go on, on the phone opened again
+// when usbmuxd lists it under a new entry (atPhone.follow).
 func TestDeviceAssistiveTouchRead(t *testing.T) {
 	secs := atSeconds(120)
-	ctx, d, _, atPID := atDevice(t, secs+120, true) // the reads, then atTiming's
+	ctx, ph, _, atPID := atDevice(t, secs+120, true) // the reads, then atTiming's
+	d := ph.d
 	t.Logf("AssistiveTouch is on (pid %d): opening Calculator", atPID)
 	if err := d.Launch(ctx, "com.apple.calculator"); err != nil {
 		t.Fatal(err)
@@ -315,6 +387,9 @@ func TestDeviceAssistiveTouchRead(t *testing.T) {
 		var err error
 		if r, err = readAT(ctx, d); err != nil {
 			t.Logf("read %d: %v", n, err)
+			if opened, _ := ph.follow(ctx, err); opened {
+				d = ph.d
+			}
 			continue
 		}
 		if r.locked() {
