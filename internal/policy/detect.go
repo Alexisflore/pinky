@@ -542,14 +542,20 @@ func IsSearchBox(target *screen.Element, s *screen.Screen) bool {
 //   - it is one line high and sits in the top quarter of the screen, where
 //     apps put their search box; a chat's or a comment's compose field
 //     sits at the bottom, above the keyboard;
-//   - on its row, a "Search" button or text ("搜索", "検索"), or a button
-//     whose resource id names search (a magnifier icon); or, anywhere on
-//     the screen, a search page's heading: "历史搜索", "Recent searches";
-//     or, in the field, a text that reads as a search box's name: its
-//     placeholder, which the app draws on its own (isSearchPlaceholder).
+//   - on its row, and not inside it, a "Search" button or text ("搜索",
+//     "検索"), a button whose resource id names search (a magnifier icon),
+//     or a button that says only that it closes search ("Close search",
+//     "关闭搜索", "検索を閉じる"; closesSearch); or, anywhere on the screen,
+//     a text that is all of a search page's heading: "历史搜索", "Recent
+//     searches", "Recent mail searches" (isSearchHeading); or, in the
+//     field, a text that reads as a search box's name: its placeholder,
+//     which the app draws on its own (isSearchPlaceholder). Proton Mail's
+//     search box names nothing; "Close search" beside it and "Recent mail
+//     searches" below say what it is (GitHub issue #281).
 //
 // A "Send" or "Post" button beside a field at the top does not count, nor
-// do search words in a message's text.
+// does a bare "Close" or "Cancel", nor do search words in a message's text
+// ("I cleared my recent mail searches").
 func searchBoxByPlace(target *screen.Element, s *screen.Screen) bool {
 	if target == nil || s == nil || s.Height <= 0 || target.Bounds.Empty() || !isInput(target) ||
 		IsCredentialField(target) || hasCurrency(target.Label) || hasCurrency(target.Content) {
@@ -572,7 +578,7 @@ func searchBoxByPlace(target *screen.Element, s *screen.Screen) bool {
 			continue
 		}
 		if isSearchHeading(e.Label) ||
-			sameRow(b, e.Bounds) && !overlaps(b, e.Bounds) && isSearchButton(e) ||
+			sameRow(b, e.Bounds) && !overlaps(b, e.Bounds) && (isSearchButton(e) || closesSearch(e)) ||
 			isSearchPlaceholder(b, e) {
 			signal = true
 		}
@@ -614,11 +620,41 @@ var cjkSearchLabels = []string{"搜索", "搜尋", "搜", "搜一搜", "检索",
 var searchLabelWords = words("search", "find", "buscar", "rechercher", "suchen", "pesquisar", "cerca", "cercare",
 	"поиск", "найти", "искать")
 
-// searchHeadings head a search page's history and suggestions.
+// searchHeadings head a search page's history and suggestions. English
+// ones such as "Recent searches" follow searchHeadingStarts instead.
 var searchHeadings = []string{
 	"历史搜索", "搜索历史", "最近搜索", "搜索发现", "热门搜索", "大家都在搜", "猜你想搜",
 	"歷史搜尋", "搜尋紀錄", "最近搜尋", "熱門搜尋", "検索履歴", "最近の検索", "最近検索した項目", "최근 검색어",
-	"recent searches", "search history", "recent search", "popular searches", "trending searches",
+	"search history", "recent search",
+}
+
+// searchHeadingStarts start an English heading of a search page's history
+// or suggestions that ends in "searches", with at most maxHeadingTopic
+// words between that say what was searched (isSearchHeading): "Recent
+// searches", "Recent mail searches" (Proton Mail's, GitHub issue #281),
+// "Trending video searches".
+var searchHeadingStarts = words("recent", "popular", "trending", "previous")
+
+// maxHeadingTopic bounds the words between one of searchHeadingStarts and
+// "searches" in a heading.
+const maxHeadingTopic = 2
+
+// closeSearchPhrases and cjkCloseSearchLabels are labels of a button that
+// closes search and says nothing more (closesSearch), in the languages of
+// searchLabelWords and cjkSearchLabels.
+var closeSearchPhrases = phrases(
+	"close search", "exit search", "cancel search",
+	"cerrar búsqueda", "cancelar búsqueda", "salir de la búsqueda",
+	"fermer la recherche", "annuler la recherche", "quitter la recherche",
+	"suche schließen", "suche beenden", "suche abbrechen",
+	"fechar pesquisa", "cancelar pesquisa", "sair da pesquisa",
+	"chiudi ricerca", "annulla ricerca", "esci dalla ricerca",
+	"закрыть поиск", "отменить поиск", "выйти из поиска",
+)
+
+var cjkCloseSearchLabels = []string{
+	"关闭搜索", "取消搜索", "退出搜索", "關閉搜尋", "關閉搜索", "取消搜尋", "退出搜尋",
+	"検索を閉じる", "検索をキャンセル", "検索を終了", "검색 닫기", "검색 취소", "검색 종료",
 }
 
 // isSearchButton reports whether e, on a text field's row, searches: its
@@ -662,7 +698,11 @@ func isSearchLabel(label string) bool {
 	return len(ws) == 1 && searchLabelWords[ws[0]]
 }
 
-// isSearchHeading reports whether a label is a search page's heading.
+// isSearchHeading reports whether a label is all of a search page's
+// heading: one of searchHeadings, or one of searchHeadingStarts, at most
+// maxHeadingTopic words and "searches" ("Recent mail searches"). A text
+// that says more, as a message does ("I cleared my recent mail searches"),
+// is none.
 func isSearchHeading(label string) bool {
 	l := strings.ToLower(strings.TrimSpace(label))
 	if hasCJK(l) {
@@ -673,6 +713,33 @@ func isSearchHeading(label string) bool {
 			h = cjkCore(h)
 		}
 		if l == h {
+			return true
+		}
+	}
+	ws := tokenize(label)
+	return len(ws) >= 2 && len(ws) <= maxHeadingTopic+2 && searchHeadingStarts[ws[0]] && ws[len(ws)-1] == "searches"
+}
+
+// closesSearch reports whether e, a button or an icon, closes search and
+// says nothing more: "Close search", "Exit search", "Cancel search",
+// "关闭搜索", "検索を閉じる". A text that says so is no button, and a bare
+// "Close" or "Cancel" may close anything.
+func closesSearch(e *screen.Element) bool {
+	if e.Role != screen.RoleButton && e.Role != screen.RoleImage {
+		return false
+	}
+	if hasCJK(e.Label) {
+		core := cjkCore(e.Label)
+		for _, l := range cjkCloseSearchLabels {
+			if core == cjkCore(l) {
+				return true
+			}
+		}
+		return false
+	}
+	ws := tokenize(e.Label)
+	for _, p := range closeSearchPhrases {
+		if len(p) == len(ws) && equalWords(ws, p) {
 			return true
 		}
 	}

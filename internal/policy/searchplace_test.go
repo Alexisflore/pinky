@@ -265,6 +265,161 @@ func TestReadOnlySearchPlaceholder(t *testing.T) {
 	}
 }
 
+// protonBox, protonClose and protonHeading are Proton Mail's search page on
+// a Pixel 9a (1080x2424) as GitHub issue #281 saw it: the focused box, which
+// names nothing and shows no hint, "Close search" left of it in the top bar,
+// and the heading of the recent searches below. The issue gave only their
+// middles (@603,83, @75,85 and @471,253); the bounds are made up around them.
+var (
+	protonBox     = screen.Element{Ref: 259, Role: screen.RoleInput, Bounds: rect(150, 20, 906, 126), States: []string{screen.StateFocused}}
+	protonClose   = screen.Element{Ref: 258, Role: screen.RoleButton, Label: "Close search", Bounds: rect(12, 22, 126, 126)}
+	protonHeading = screen.Element{Ref: 813, Role: screen.RoleText, Label: "Recent mail searches", Bounds: rect(42, 226, 858, 54)}
+)
+
+var proton = screen.App{Name: "Proton Mail", ID: "ch.protonmail.android"}
+
+// protonScreen is a screen of Proton Mail with the keyboard up.
+func protonScreen(els ...screen.Element) *screen.Screen {
+	return &screen.Screen{App: proton, Width: 1080, Height: 2424, Keyboard: true, KeyboardFrame: rect(0, 1500, 1080, 924), Elements: els}
+}
+
+// A read-only task types into Proton Mail's search box (GitHub issue #281),
+// known by the button that closes search on its row or by the heading of the
+// recent searches below it, each of which is enough; and into no field that
+// only a bare "Close", a message that mentions recent searches, or a button
+// that closes search elsewhere on the screen lies near.
+func TestReadOnlyProtonMailSearch(t *testing.T) {
+	focused := []string{screen.StateFocused}
+	// A reply's compose field above the keyboard, "Close search" at the top.
+	composer := screen.Element{Ref: 3, Role: screen.RoleInput, Bounds: rect(42, 1380, 850, 120), States: focused}
+	reply := protonScreen(protonClose, composer, screen.Element{Ref: 4, Role: screen.RoleButton, Label: "Send", Bounds: rect(910, 1390, 130, 100)})
+	// The box's place, with other texts near it.
+	mention := protonScreen(protonBox, screen.Element{Role: screen.RoleText, Label: "I cleared my recent mail searches", Bounds: rect(42, 400, 900, 60)})
+	bareClose := protonClose
+	bareClose.Label = "Close"
+	longHeading := protonHeading
+	longHeading.Label = "Recent mail and contact searches"
+	offRow := protonClose
+	offRow.Bounds = rect(42, 1200, 400, 126)
+
+	e := Default()
+	if err := e.SetPreset(PresetPayments); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name   string
+		target screen.Element
+		s      *screen.Screen
+		want   Decision
+	}{
+		{"Proton Mail's search page", protonBox, protonScreen(protonClose, protonBox, protonHeading), Allow},
+		{"Proton Mail, the button that closes search only", protonBox, protonScreen(protonClose, protonBox), Allow},
+		{"Proton Mail, the heading only", protonBox, protonScreen(protonBox, protonHeading), Allow},
+		{"Proton Mail, neither", protonBox, protonScreen(protonBox), Deny},
+		{"a compose field at the bottom, Close search at the top", composer, reply, Deny},
+		{"a message that mentions recent mail searches", protonBox, mention, Deny},
+		{"a bare Close beside the field", protonBox, protonScreen(bareClose, protonBox), Deny},
+		{"more than two words between recent and searches", protonBox, protonScreen(protonBox, longHeading), Deny},
+		{"Close search off the field's row", protonBox, protonScreen(protonBox, offRow), Deny},
+	} {
+		target := tc.target
+		if got := IsSearchBox(&target, tc.s); got != (tc.want == Allow) {
+			t.Errorf("%s: IsSearchBox %v", tc.name, got)
+		}
+		// As the issue: phone_connect { read_only: true }.
+		in := Input{Op: OpType, App: proton, Text: "invoice", Target: &target, Screen: tc.s, ReadOnly: true}
+		v := e.Evaluate(in)
+		if v.Decision != tc.want || (tc.want == Deny && (v.Rule != RuleReadOnly || !strings.Contains(v.Reason, "may type only into search fields"))) {
+			t.Errorf("%s: %+v, want %v", tc.name, v, tc.want)
+		}
+	}
+
+	// The issue's own call submits the search. With the default preset,
+	// which asks before payments only, it goes through. With preset 1, Enter
+	// in a box known only by its place still sends and asks "Messages", which
+	// read-only refuses (TestReadOnlySearchPlaceholder); typing alone does not.
+	page := protonScreen(protonClose, protonBox, protonHeading)
+	box := protonBox
+	submit := Input{Op: OpType, App: proton, Text: "invoice", Submit: true, Target: &box, Screen: page, ReadOnly: true}
+	if v := e.Evaluate(submit); v.Decision != Allow {
+		t.Errorf("submit with the default preset: %+v", v)
+	}
+	commits := commitsEngine(t)
+	if v := commits.Evaluate(submit); v.Decision != Deny || v.Rule != RuleReadOnly || !v.Has(SendMessage) ||
+		!strings.Contains(v.Reason, "would need approval (Messages)") {
+		t.Errorf("submit with preset 1: %+v, want deny for asking Messages", v)
+	}
+	typed := submit
+	typed.Submit = false
+	if v := commits.Evaluate(typed); v.Decision != Allow {
+		t.Errorf("typing with preset 1: %+v", v)
+	}
+}
+
+// A text is a search page's heading when it is all of one: a known heading,
+// or recent, popular, trending or previous searches with at most two words
+// between. A button or an icon closes search when its label says only that,
+// in any supported language.
+func TestSearchPageCues(t *testing.T) {
+	for _, tc := range []struct {
+		label string
+		want  bool
+	}{
+		{"Recent mail searches", true},
+		{"Recent searches", true},
+		{"RECENT SEARCHES", true},
+		{"Popular searches", true},
+		{"Trending video searches", true},
+		{"Previous people searches", true},
+		{"Recent search", true},
+		{"Search history", true},
+		{"历史搜索", true},
+		{"최근 검색어", true},
+
+		{"I cleared my recent mail searches", false},
+		{"Recent mail searches are kept on this phone", false},
+		{"Recent mail and contact searches", false},
+		{"Recent mail", false},
+		{"Mail searches", false},
+		{"Searches", false},
+	} {
+		if got := isSearchHeading(tc.label); got != tc.want {
+			t.Errorf("heading %q: %v, want %v", tc.label, got, tc.want)
+		}
+	}
+
+	for _, tc := range []struct {
+		role, label string
+		want        bool
+	}{
+		{screen.RoleButton, "Close search", true},
+		{screen.RoleButton, "Exit search", true},
+		{screen.RoleButton, "Cancel Search", true},
+		{screen.RoleImage, "Close search", true},
+		{screen.RoleButton, "关闭搜索", true},
+		{screen.RoleButton, "取消搜索", true},
+		{screen.RoleButton, "退出搜索", true},
+		{screen.RoleButton, "關閉搜尋", true},
+		{screen.RoleButton, "検索を閉じる", true},
+		{screen.RoleButton, "검색 닫기", true},
+		{screen.RoleButton, "Suche schließen", true},
+		{screen.RoleButton, "Fermer la recherche", true},
+
+		{screen.RoleButton, "Close", false},
+		{screen.RoleButton, "Cancel", false},
+		{screen.RoleButton, "取消", false},
+		{screen.RoleButton, "閉じる", false},
+		{screen.RoleButton, "Close search history", false},
+		{screen.RoleButton, "Search", false},
+		{screen.RoleText, "Close search", false},
+	} {
+		el := screen.Element{Role: tc.role, Label: tc.label}
+		if got := closesSearch(&el); got != tc.want {
+			t.Errorf("%s %q: %v, want %v", tc.role, tc.label, got, tc.want)
+		}
+	}
+}
+
 // A read-only refusal says where read-only comes from and where it
 // changes: the agent's access (Settings › Agents), the agent's own
 // request, or Read-only mode (Settings › Safety). Asking the person
