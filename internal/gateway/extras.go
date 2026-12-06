@@ -117,8 +117,18 @@ func (g *Gateway) CompanionState(ctx context.Context, deviceID string) (driver.C
 }
 
 // InstallCompanion installs or updates a phone's companion app from the APK
-// bundled with Pinky. Only the person asks for it, from the client.
+// bundled with Pinky. Only the person asks for it, from the client, also
+// while an agent holds the phone. It holds the phone's action lock while it
+// installs, as UpdateCompanion does, so the agent's actions wait for the
+// install rather than reach the app as it is replaced. Reads without an
+// action (phone_observe) do not wait for it.
 func (g *Gateway) InstallCompanion(ctx context.Context, deviceID string) error {
+	d, err := g.device(deviceID)
+	if err != nil {
+		return err
+	}
+	d.act.Lock()
+	defer d.act.Unlock()
 	ci, err := g.companionInstaller(deviceID)
 	if err != nil {
 		return err
