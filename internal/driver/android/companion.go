@@ -136,8 +136,17 @@ type companionLink struct {
 	// to the bundled build incompatibleWith as signed with another key
 	// (INSTALL_FAILED_UPDATE_INCOMPATIBLE) where Android did not show its
 	// key: CompanionState reports it as signed elsewhere while both are
-	// still the same (refusedInPlace). Under mu.
+	// still the same (refusedInPlace). Under mu. Only memory keeps it: after
+	// a restart, the check of the installed APK's certificate tells again
+	// (checkSigner), and where that cannot read it, the next update in
+	// place finds out again.
 	incompatible, incompatibleWith companion.Version
+
+	// signer is the last check of the installed build's certificate on the
+	// phone (checkSigner), for the build it read. Under signerMu, which a
+	// check holds while it reads.
+	signerMu sync.Mutex
+	signer   *signerCheck
 }
 
 // companionUse is what a caller wants the companion for.

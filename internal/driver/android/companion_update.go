@@ -16,8 +16,9 @@ import (
 // does, without asking anyone. A build signed with another key, such as
 // one signed with the public key every build had until 2026-11-08, cannot
 // be updated in place: it is left as it is, with driver.ErrNeedsReplace,
-// before anything happens when Android shows its key, else once the
-// install refuses it (refusedInPlace). Only a reinstall the person
+// before anything happens when the certificate of its APK on the phone
+// shows the key (checkSigner), else once the install refuses it
+// (refusedInPlace). Only a reinstall the person
 // confirms replaces it (ReplaceCompanion), as that deletes the app's data.
 // The service is off afterwards, as after any task: Pinky turns it on
 // while an agent works on the phone, and the person may be using the phone
@@ -31,7 +32,7 @@ func (d *Device) UpdateCompanion(ctx context.Context) (driver.CompanionUpdate, e
 	var res driver.CompanionUpdate
 	c := d.newCompanion()
 	defer c.Close()
-	before, installed, err := c.InstalledVersion(ctx)
+	b, installed, err := c.InstalledPackage(ctx)
 	if err != nil {
 		return res, wrapErr(err)
 	}
@@ -46,6 +47,7 @@ func (d *Device) UpdateCompanion(ctx context.Context) (driver.CompanionUpdate, e
 	if err != nil {
 		return res, err
 	}
+	before, _ := d.checkSigner(ctx, c, b, bundled)
 	res.From, res.To = versionLine(before), versionLine(bundled)
 	if d.signedElsewhere(before, bundled) {
 		res.To = res.From
@@ -78,6 +80,7 @@ func (d *Device) UpdateCompanion(ctx context.Context) (driver.CompanionUpdate, e
 		return res, wrapErr(err)
 	}
 	res.Updated = true
+	d.forgetSigner()
 	k := &d.comp
 	k.mu.Lock()
 	k.checked = false

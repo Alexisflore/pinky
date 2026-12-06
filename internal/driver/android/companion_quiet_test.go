@@ -28,13 +28,25 @@ type quietPhone struct {
 	t  *testing.T
 	ln net.Listener
 
-	mu         sync.Mutex
-	setting    string // enabled_accessibility_services; "" with unset
-	unset      bool
-	app        companion.App
-	installed  bool
-	code       int
-	signer     string
+	mu        sync.Mutex
+	setting   string // enabled_accessibility_services; "" with unset
+	unset     bool
+	app       companion.App
+	installed bool
+	code      int
+	signer    string // the installed build's signer, as dumpsys shows it
+	// printed is what dumpsys shows in signatures:[...] instead of signer,
+	// as an Android preview did (issue #279); "" for signer.
+	printed string
+	// cert is the certificate of the installed build's APK, which Android
+	// compares an update's with; nil for an APK without a v2 or v3
+	// signature, and Android goes by signer then. apk is the APK, as pm
+	// path, stat and dd read it; nil for one made from cert when read.
+	cert, apk  []byte
+	updates    int    // installs so far, which lastUpdateTime shows
+	pathErr    string // what pm path fails with instead of listing the APK
+	paths      int    // pm path commands for the installed build
+	reads      int    // reads of the installed APK's size (stat), one per read of its certificate
 	installErr string // what the next pm install says instead of Success
 	installs   int
 	uninstalls int
@@ -229,10 +241,34 @@ func (p *quietPhone) Shell(_ context.Context, cmd string) (string, error) {
 		if !p.installed {
 			return "", nil
 		}
+		signer := p.signer
+		if p.printed != "" {
+			signer = p.printed
+		}
 		return fmt.Sprintf("Packages:\n  Package [%s] (5e1a2f0):\n    versionCode=%d minSdk=29 targetSdk=36\n    versionName=2026.1108.%d\n"+
-			"    signatures=PackageSignatures{97e501d version:2, signatures:[%s], past signatures:[]}\n", p.app.Package, p.code, p.code, p.signer), nil
+			"    lastUpdateTime=2026-12-06 10:%02d:00\n"+
+			"    signatures=PackageSignatures{97e501d version:2, signatures:[%s], past signatures:[]}\n", p.app.Package, p.code, p.code, p.updates, signer), nil
 	case strings.HasPrefix(cmd, "dumpsys package "):
 		return "", nil
+	case cmd == "pm path "+p.app.Package:
+		p.paths++
+		switch {
+		case p.pathErr != "":
+			return "", errors.New(p.pathErr)
+		case !p.installed:
+			return "", errors.New("adb shell pm: exit status 1: ")
+		}
+		return "package:" + quietAPKPath + "\n", nil
+	case cmd == "stat -c %s '"+quietAPKPath+"'":
+		p.reads++
+		return fmt.Sprintf("%d\n", len(p.installedAPK())), nil
+	case strings.HasPrefix(cmd, "dd if='"+quietAPKPath+"' "):
+		var bs, skip, count int
+		if _, err := fmt.Sscanf(strings.TrimPrefix(cmd, "dd if='"+quietAPKPath+"' "), "bs=%d skip=%d count=%d", &bs, &skip, &count); err != nil {
+			return "", err
+		}
+		apk := p.installedAPK()
+		return string(apk[min(skip*bs, len(apk)):min((skip+count)*bs, len(apk))]), nil
 	case cmd == "settings get secure "+key:
 		if p.unset {
 			return "null\n", nil
@@ -245,7 +281,7 @@ func (p *quietPhone) Shell(_ context.Context, cmd string) (string, error) {
 		p.setting, p.unset = "", true
 		p.writes++
 	case cmd == "pm uninstall "+p.app.Package:
-		p.installed = false
+		p.installed, p.cert, p.apk = false, nil, nil
 		p.uninstalls++
 		p.ops = append(p.ops, "uninstall")
 		return "Success\n", nil
@@ -278,11 +314,20 @@ func (p *quietPhone) Install(_ context.Context, apk string) error {
 	if err != nil {
 		return err
 	}
+	cert, _ := companion.APKCertificate(apk)
+	data, err := os.ReadFile(apk)
+	if err != nil {
+		return err
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	refuse := func(msg string) error {
 		p.ops = append(p.ops, "install: "+msg)
 		return errors.New("android: install: " + msg)
+	}
+	key := p.signer
+	if p.cert != nil {
+		key = companion.SignerName(p.cert)
 	}
 	switch {
 	case p.installErr != "":
@@ -293,13 +338,51 @@ func (p *quietPhone) Install(_ context.Context, apk string) error {
 		msg := p.afterUninstall
 		p.afterUninstall = ""
 		return refuse(msg)
-	case p.installed && p.signer != v.Signer:
+	case p.installed && key != v.Signer:
 		return refuse(incompatibleRefusal)
 	}
-	p.app, p.installed, p.code, p.signer = app, true, v.Code, v.Signer
+	p.app, p.installed, p.code, p.signer, p.cert, p.apk = app, true, v.Code, v.Signer, cert, data
 	p.installs++
+	p.updates++
 	p.ops = append(p.ops, "install: Success")
 	return nil
+}
+
+// quietAPKPath is where pm path finds the installed APK.
+const quietAPKPath = "/data/app/~~cGlua3k=/app.pinky.companion-cXVpZXQ=/base.apk"
+
+// signWith makes the installed build one whose APK is signed with cert,
+// which dumpsys shows as Android names it.
+func (p *quietPhone) signWith(cert []byte) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.cert, p.apk, p.signer = cert, nil, companion.SignerName(cert)
+}
+
+// installedAPK is the installed APK, made from cert when the phone has
+// none yet. Under mu.
+func (p *quietPhone) installedAPK() []byte {
+	if p.apk == nil {
+		b, err := os.ReadFile(companiontest.APK(p.t, p.app.Package, "installed", p.code, p.cert))
+		if err != nil {
+			p.t.Error(err)
+		}
+		p.apk = b
+	}
+	return p.apk
+}
+
+// oldPublicCert is the certificate of the old public key.
+func oldPublicCert(t *testing.T) []byte {
+	t.Helper()
+	cert, err := os.ReadFile("companion/testdata/old-public-signer.der")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if companion.SignerName(cert) != companion.OldPublicSigner {
+		t.Fatal("the test certificate is not the old public one")
+	}
+	return cert
 }
 
 // incompatibleRefusal is what pm install says over a build signed with
@@ -322,28 +405,47 @@ func get[T any](p *quietPhone, f func() T) T {
 // companion, and what it logged so far.
 func quietDevice(t *testing.T, p *quietPhone, apk string) (*Device, func() []string) {
 	t.Helper()
+	d, logs, _ := quietDeviceInfo(t, p, apk)
+	return d, logs
+}
+
+// quietDeviceInfo is quietDevice, and also returns the messages the driver
+// keeps in pinky.log at any level (Config.Infof), which the first list has
+// too.
+func quietDeviceInfo(t *testing.T, p *quietPhone, apk string) (*Device, func() []string, func() []string) {
+	t.Helper()
 	if apk != "" {
 		t.Setenv("PINKY_COMPANION_APK", apk)
 	} else {
 		t.Setenv("PINKY_COMPANION_APK", "/nonexistent/pinky-android.apk")
 	}
-	var logs []string
+	var logs, infos []string
 	var mu sync.Mutex
-	cfg := Config{Logf: func(f string, a ...any) {
+	add := func(info bool, f string, a ...any) {
 		mu.Lock()
 		logs = append(logs, fmt.Sprintf(f, a...))
+		if info {
+			infos = append(infos, fmt.Sprintf(f, a...))
+		}
 		mu.Unlock()
 		t.Logf(f, a...)
-	}}
+	}
+	cfg := Config{
+		Logf:  func(f string, a ...any) { add(false, f, a...) },
+		Infof: func(f string, a ...any) { add(true, f, a...) },
+	}
 	cfg.defaults()
 	d := newDevice(cfg, driver.Info{ID: "phone"}, deviceProps{})
 	d.compRun = p
 	t.Cleanup(d.closeCompanion)
-	return d, func() []string {
-		mu.Lock()
-		defer mu.Unlock()
-		return slices.Clone(logs)
+	list := func(l *[]string) func() []string {
+		return func() []string {
+			mu.Lock()
+			defer mu.Unlock()
+			return slices.Clone(*l)
+		}
 	}
+	return d, list(&logs), list(&infos)
 }
 
 // waitFor polls cond for up to 5 s.
@@ -546,13 +648,6 @@ func (r refusingRunner) Shell(ctx context.Context, cmd string) (string, error) {
 // removes it only when the phone refuses the new build for its key alone;
 // it keeps the person's other accessibility services.
 func TestReplaceCompanionTheOldPublicKey(t *testing.T) {
-	cert, err := os.ReadFile("companion/testdata/old-public-signer.der")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if companion.SignerName(cert) != companion.OldPublicSigner {
-		t.Fatal("the test certificate is not the old public one")
-	}
 	release := []byte("Pinky's release certificate")
 	newSigner := companion.SignerName(release)
 	apk := companiontest.APK(t, companion.Release.Package, "2026.1108.9", 480, release)
@@ -562,7 +657,8 @@ func TestReplaceCompanionTheOldPublicKey(t *testing.T) {
 	p := newQuietPhone(t)
 	mika := "com.wangzan101.mika/.a11y.MikaAccessibilityService"
 	p.setting, p.unset = mika+":"+companion.Release.Component(), false
-	p.code, p.signer = 384, companion.OldPublicSigner
+	p.code = 384
+	p.signWith(oldPublicCert(t))
 	d, _ := quietDevice(t, p, apk)
 	ctx := context.Background()
 
@@ -631,7 +727,8 @@ func TestCompanionStateOtherKey(t *testing.T) {
 	// reinstall replaces it, with nothing to say about a public key.
 	apk := companiontest.APK(t, companion.Release.Package, "2026.1108.12", 500, []byte("release"))
 	p := newQuietPhone(t)
-	p.code, p.signer = 510, "1f2e3d4c"
+	p.code = 510
+	p.signWith([]byte("the key of someone who built Pinky from the source"))
 	d, _ := quietDevice(t, p, apk)
 	if st, err := d.CompanionState(context.Background()); err != nil || st != driver.CompanionSignedElsewhere {
 		t.Errorf("state = %q, %v; want signed_elsewhere", st, err)
@@ -648,16 +745,17 @@ func TestCompanionStateOtherKey(t *testing.T) {
 	}
 }
 
-// TestUpdateCompanionLeavesAnUnknownKey: where dumpsys printed no signer,
-// the install's refusal tells that the build is signed with another key.
-// The update leaves it as it is, the state says so from then on, and
-// neither the next update nor Install tries again; the person's reinstall
-// replaces it.
+// TestUpdateCompanionLeavesAnUnknownKey: where dumpsys printed no signer
+// and the APK on the phone has no certificate to read (no v2 or v3
+// signature), the install's refusal tells that the build is signed with
+// another key. The update leaves it as it is, the state says so from then
+// on, and neither the next update nor Install tries again; the person's
+// reinstall replaces it.
 func TestUpdateCompanionLeavesAnUnknownKey(t *testing.T) {
 	apk := companiontest.APK(t, companion.Release.Package, "2026.1108.9", 480, []byte("release"))
 	p := newQuietPhone(t)
 	p.code, p.signer = 300, ""
-	d, _ := quietDevice(t, p, apk)
+	d, logs := quietDevice(t, p, apk)
 	d.AgentWorking(false)
 	ctx := context.Background()
 	if st, err := d.CompanionState(ctx); err != nil || st != driver.CompanionOutdated {
@@ -681,6 +779,11 @@ func TestUpdateCompanionLeavesAnUnknownKey(t *testing.T) {
 	if ops := p.opsSoFar(); !slices.Equal(ops, want) {
 		t.Errorf("the phone did %q, want %q", ops, want)
 	}
+	if !slices.ContainsFunc(logs(), func(l string) bool {
+		return strings.Contains(l, "could not read the certificate") && strings.Contains(l, companion.ErrNotSigned.Error())
+	}) {
+		t.Errorf("logs = %q, want why the certificate could not be read", logs())
+	}
 
 	r, err := d.ReplaceCompanion(ctx)
 	if err != nil || !r.Replaced || r.OldPublicKey || r.Removed || r.To != "2026.1108.9 (480)" {
@@ -698,7 +801,8 @@ func TestUpdateCompanionLeavesAnUnknownKey(t *testing.T) {
 func TestSetUpCompanionLeavesAnotherKey(t *testing.T) {
 	apk := companiontest.APK(t, companion.Release.Package, "2026.1108.9", 480, []byte("release"))
 	p := newQuietPhone(t)
-	p.code, p.signer = 384, companion.OldPublicSigner
+	p.code = 384
+	p.signWith(oldPublicCert(t))
 	d, _ := quietDevice(t, p, apk)
 	for _, force := range []bool{false, true} {
 		res, err := d.SetUpCompanion(context.Background(), force)
@@ -725,7 +829,8 @@ func TestReplaceCompanionRefusedBeforeRemoving(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			apk := companiontest.APK(t, companion.Release.Package, "2026.1108.9", 480, []byte("release"))
 			p := newQuietPhone(t)
-			p.code, p.signer = 384, companion.OldPublicSigner
+			p.code = 384
+			p.signWith(oldPublicCert(t))
 			p.checks, p.installErr = c.checks, c.refusal
 			d, logs := quietDevice(t, p, apk)
 			ctx := context.Background()
@@ -755,7 +860,8 @@ func TestReplaceCompanionRefusedBeforeRemoving(t *testing.T) {
 func TestReplaceCompanionRemovedWhenTheInstallFails(t *testing.T) {
 	apk := companiontest.APK(t, companion.Release.Package, "2026.1108.9", 480, []byte("release"))
 	p := newQuietPhone(t)
-	p.code, p.signer = 384, companion.OldPublicSigner
+	p.code = 384
+	p.signWith(oldPublicCert(t))
 	p.afterUninstall = "Failure [INSTALL_FAILED_INSUFFICIENT_STORAGE]"
 	d, _ := quietDevice(t, p, apk)
 	d.AgentWorking(false)

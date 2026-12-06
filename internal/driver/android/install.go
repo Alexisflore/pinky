@@ -11,6 +11,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -152,8 +153,10 @@ type CompanionInstall struct {
 // when Pinky has no APK to install either); public_key when the installed
 // build is signed with the public key of the builds until 2026-11-08 and
 // the bundled APK with another; signed_elsewhere when it is signed with
-// another key, or refused an update in place as signed with one where
-// Android does not show its key (refusedInPlace); outdated when the
+// another key, as the certificate of its APK on the phone shows where
+// dumpsys does not show the bundled APK's signer (checkSigner), or refused
+// an update in place as signed with one where that certificate could not
+// be read (refusedInPlace); outdated when the
 // installed versionCode is lower than the bundled APK's; on when its
 // accessibility service is on now (an agent works, or the person turned
 // it on), manual_on instead on a phone where only the person can turn it
@@ -165,7 +168,7 @@ type CompanionInstall struct {
 func (d *Device) CompanionState(ctx context.Context) (driver.CompanionState, error) {
 	c := d.newCompanion()
 	defer c.Close()
-	inst, installed, err := c.InstalledVersion(ctx)
+	b, installed, err := c.InstalledPackage(ctx)
 	if err != nil {
 		return "", wrapErr(err)
 	}
@@ -178,6 +181,7 @@ func (d *Device) CompanionState(ctx context.Context) (driver.CompanionState, err
 	}
 	if apkErr == nil {
 		if _, bundled, err := apkVersion(apk); err == nil {
+			inst, _ := d.checkSigner(ctx, c, b, bundled)
 			switch {
 			case inst.SignedElsewhere(bundled) && inst.Signer == companion.OldPublicSigner:
 				return driver.CompanionPublicKey, nil
@@ -269,15 +273,17 @@ func (d *Device) setUpCompanion(ctx context.Context, force, replace bool) (Compa
 	var res CompanionInstall
 	c := d.newCompanion()
 	defer c.Close()
-	var installed bool
-	var err error
-	if res.Before, installed, err = c.InstalledVersion(ctx); err != nil {
+	b, installed, err := c.InstalledPackage(ctx)
+	if err != nil {
 		return res, wrapErr(err)
 	}
 	apk, apkErr := FindCompanionAPK()
 	res.APK = apk
 	if apkErr == nil {
 		_, res.Bundled, _ = apkVersion(apk)
+	}
+	if installed {
+		res.Before, _ = d.checkSigner(ctx, c, b, res.Bundled)
 	}
 	need := !installed || res.Bundled.Code > 0 && res.Before.Code < res.Bundled.Code || d.signedElsewhere(res.Before, res.Bundled)
 	if !need && force && apkErr == nil {
@@ -376,6 +382,7 @@ func (d *Device) installCompanionAPK(ctx context.Context, c *companion.Client, a
 		return wrapErr(err)
 	}
 	res.Installed = true
+	d.forgetSigner()
 	d.cfg.logf("android: %s: installed the companion %s (%d) (replaced: %v)", d.info.ID, res.Bundled.Name, res.Bundled.Code, res.Replaced)
 	return nil
 }
@@ -387,9 +394,10 @@ func incompatible(err error) bool {
 	return err != nil && strings.Contains(err.Error(), "INSTALL_FAILED_UPDATE_INCOMPATIBLE")
 }
 
-// signedElsewhere reports whether the installed build inst is signed with
-// another key than the bundled one: as Android shows it, or as an update
-// in place found where it does not (refusedInPlace).
+// signedElsewhere reports whether the installed build inst, with the signer
+// checkSigner gives, is signed with another key than the bundled one: as
+// its certificate shows, or as an update in place found where that could
+// not be read (refusedInPlace).
 func (d *Device) signedElsewhere(inst, bundled companion.Version) bool {
 	return inst.SignedElsewhere(bundled) || d.refusedInPlace(inst, bundled)
 }
@@ -417,6 +425,97 @@ func (d *Device) noteRefusedInPlace(inst, bundled companion.Version) {
 	k.mu.Unlock()
 }
 
+// signerCheck is what the certificate of the installed build's APK on the
+// phone said, for the build dumpsys showed (code, updated, and sigs, its
+// signatures= line).
+type signerCheck struct {
+	code          int
+	updated, sigs string
+	at            time.Time
+	signer        string // the certificate's signer (companion.SignerName); "" when it could not be read
+	err           error  // why it could not be read
+}
+
+// signerRetry is how long a check that could not read the certificate
+// stands before the next one tries again.
+const signerRetry = 10 * time.Minute
+
+// checkSigner returns the installed build inst's version with the signer
+// the driver goes by, and the check of its certificate behind that, nil
+// when there was none. Where dumpsys shows the bundled APK's signer, that
+// one. Where it shows another, or none in the form Pinky reads, the
+// certificate of the installed APK on the phone decides
+// (companion.InstalledCertificate): an Android preview printed its signer
+// in another form (issue #279), and taking that for another key offers a
+// reinstall, which deletes the app's data, where an update in place keeps
+// it. When the certificate cannot be read, the signer is unknown (""), not
+// another key: an update or install then tries in place, and Android's
+// refusal for the key tells (refusedInPlace). The check stands for the
+// build it read until dumpsys shows another or the app is installed or
+// removed (forgetSigner), and one that could not read for signerRetry.
+func (d *Device) checkSigner(ctx context.Context, c *companion.Client, inst companion.InstalledBuild, bundled companion.Version) (companion.Version, *signerCheck) {
+	v := inst.Version
+	if bundled.Signer == "" || v.Signer == bundled.Signer {
+		return v, nil
+	}
+	k := &d.comp
+	k.signerMu.Lock()
+	defer k.signerMu.Unlock()
+	chk := k.signer
+	if chk == nil || chk.code != inst.Code || chk.updated != inst.Updated || chk.sigs != inst.Signatures ||
+		chk.err != nil && time.Since(chk.at) > signerRetry {
+		cert, err := c.InstalledCertificate(ctx)
+		chk = &signerCheck{code: inst.Code, updated: inst.Updated, sigs: inst.Signatures, at: time.Now(), err: err}
+		if err == nil {
+			chk.signer = companion.SignerName(cert)
+		}
+		if err == nil || ctx.Err() == nil {
+			k.signer = chk
+			d.logSignerCheck(inst, bundled, chk)
+		}
+	}
+	v.Signer = chk.signer
+	return v, chk
+}
+
+// logSignerCheck logs what a new check of the installed build's
+// certificate found, with dumpsys's signatures= line as it printed it, in
+// pinky.log at any level (Config.Infof): what decides between an update in
+// place and a reinstall that deletes the app's data belongs there.
+func (d *Device) logSignerCheck(inst companion.InstalledBuild, bundled companion.Version, chk *signerCheck) {
+	switch {
+	case chk.err != nil:
+		d.cfg.infof("android: %s: could not read the certificate of the installed companion %s on the phone (%v); dumpsys shows %s; trying updates in place, which Android refuses for another key",
+			d.info.ID, versionLine(inst.Version), chk.err, sigsLine(inst.Signatures))
+	case chk.signer == bundled.Signer:
+		d.cfg.infof("android: %s: warning: dumpsys shows %s for the installed companion %s, but its APK is signed with %s, as the bundled build is: updating it in place",
+			d.info.ID, sigsLine(inst.Signatures), versionLine(inst.Version), signerLine(chk.signer))
+	default:
+		d.cfg.infof("android: %s: the installed companion %s is signed with %s (dumpsys shows %s), the bundled build with %s",
+			d.info.ID, versionLine(inst.Version), signerLine(chk.signer), sigsLine(inst.Signatures), signerLine(bundled.Signer))
+	}
+}
+
+// forgetSigner drops the check of the installed build's certificate, once
+// the app was installed or removed.
+func (d *Device) forgetSigner() {
+	k := &d.comp
+	k.signerMu.Lock()
+	k.signer = nil
+	k.signerMu.Unlock()
+}
+
+// sigsLine is dumpsys's signatures= line for the log, cut short.
+func sigsLine(s string) string {
+	switch {
+	case s == "":
+		return "no signatures line"
+	case len(s) > 300:
+		return strconv.Quote(s[:300] + "...")
+	}
+	return strconv.Quote(s)
+}
+
 // replaceCompanion removes the installed build and installs the APK, once
 // the person confirmed it (ReplaceCompanion) and the phone took the APK
 // over USB (installCompanionAPK). The service goes off first, so that
@@ -432,7 +531,9 @@ func (d *Device) replaceCompanion(ctx context.Context, c *companion.Client, apk 
 	if err := c.ForceDisable(ctx); err != nil {
 		return wrapErr(err)
 	}
-	if err := c.Uninstall(ctx); err != nil {
+	err := c.Uninstall(ctx)
+	d.forgetSigner()
+	if err != nil {
 		// It may have gone all the same, as when the connection dropped
 		// before pm answered.
 		if _, still, verr := c.InstalledVersion(ctx); verr == nil && !still {
