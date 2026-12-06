@@ -15,6 +15,7 @@ import (
 	"github.com/DIYgod/pinky/internal/ocr"
 	"github.com/DIYgod/pinky/internal/screen"
 	goios "github.com/danielpaulus/go-ios/ios"
+	"github.com/danielpaulus/go-ios/ios/xpc"
 )
 
 // inputSettle is how long the device needs after a stream starts before it
@@ -93,9 +94,11 @@ type Device struct {
 	// (axstuck.go).
 	stuck axStuck
 
-	// Whether the last read remoteAXService answered showed web content
-	// (observe.go, noteReadWeb). Under svcMu.
-	readWeb bool
+	// Whether the last read remoteAXService answered showed web content,
+	// in which app, and whether Pinky took that app away since, for the
+	// reads it fails for (observe.go, "The inspector walk and web pages").
+	// Under svcMu.
+	readWeb webRead
 
 	lastFront   screen.App // the home screen app the last read found in front (appid.go)
 	lastFrontAt time.Time
@@ -161,6 +164,9 @@ type Device struct {
 	// the phone's, through procs).
 	browseFn func() (appList, error)
 	procsFn  func(context.Context) (map[uint64]string, error)
+	// For tests: how launches (startApp, launchLocale) connect to the app
+	// service (nil: over the tunnel, dialXPCConn).
+	appDial func(goios.DeviceEntry, string) (*xpc.Connection, error)
 
 	logs appLogs // the apps whose logs a task reads (logs.go)
 

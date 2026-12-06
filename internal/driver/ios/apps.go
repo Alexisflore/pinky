@@ -608,6 +608,7 @@ func (d *Device) startApp(ctx context.Context, id, link string) error {
 		return err
 	}
 	svc := coreDevice(d.link().entry, appService)
+	svc.dial = d.appDial
 	defer svc.Close()
 	c, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
@@ -623,6 +624,7 @@ func (d *Device) startApp(ctx context.Context, id, link string) error {
 	if err != nil {
 		return fmt.Errorf("launch %s: %w", id, err)
 	}
+	d.launchedApp(id) // the inspector walk may scroll web pages (observe.go)
 	tok, _ := out["processToken"].(map[string]any)
 	d.logs.launched(id, int(toInt64(tok["processIdentifier"])))
 	return nil
