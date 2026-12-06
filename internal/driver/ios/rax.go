@@ -31,6 +31,7 @@ const (
 	raxClientType = 2
 	// raxRequestTimeout bounds one request; answers take 5–60 ms over USB.
 	raxRequestTimeout = 2 * time.Second
+	axCloseWait       = time.Second
 )
 
 // AXP request types, as iOS 27 answers them. The numbers are the cases of
@@ -677,10 +678,21 @@ func (s *raxSession) stringAttribute(ctx context.Context, o *axpObject, attr int
 }
 
 // Close tells the phone this client is gone and closes the connection.
+// The NO must reach the phone before the tunnel drops: iOS tears down its
+// axauditd session (cancel → dealloc) only when it receives
+// clientNeedsAccessibility: NO — on a plain socket close the phone notices
+// the loss 30 s later via connectionInterrupted, which releases the session
+// without cancelling its 0.9 s tree-rebuild loop, and the loop keeps the
+// home screen at 90–100% CPU (GitHub issue #283). A synchronous call with a
+// short timeout waits for that NO without risking a hang; the close then
+// proceeds either way.
 func (s *raxSession) Close() {
 	s.once.Do(func() {
 		close(s.done)
-		s.ch.MethodCallAsync("clientNeedsAccessibility:", false)
+		ctx, cancel := context.WithTimeout(context.Background(), axCloseWait)
+		defer cancel()
+		// Best effort: if the NO did not get out within the wait, close anyway.
+		_, _ = s.ch.MethodCallWithContext(ctx, "clientNeedsAccessibility:", false)
 		s.conn.Close()
 	})
 }
