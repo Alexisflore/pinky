@@ -68,6 +68,9 @@ func (g *Gateway) Devices() []DeviceView {
 			v.UnlockUntil = w.until
 		}
 		v.UnlockRefused = g.pinRefused[d.id]
+		if !d.online {
+			v.LastSeen = d.lastSeen
+		}
 		out = append(out, v)
 	}
 	return out

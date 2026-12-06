@@ -21911,6 +21911,24 @@ func (msgs Messages) PhoneKindSimulator() string {
 	return Catalog.Format(msgs.locale, "phoneKindSimulator", nil)
 }
 
+// PhoneLastConnected says "Last connected {when, date, ::MMMdjmm}. Pinky connects again by itself once it's back."
+// in the language the app shows.
+//
+// Under phoneOffline for a phone that is not connected now, when the system
+// says nothing more: when Pinky last had it connected, also before Pinky
+// last started. Before the Reconnect button.
+func PhoneLastConnected(when time.Time) string { return In(i18n.Locale()).PhoneLastConnected(when) }
+
+// PhoneLastConnected says "Last connected {when, date, ::MMMdjmm}. Pinky connects again by itself once it's back."
+// in the language of msgs.
+//
+// Under phoneOffline for a phone that is not connected now, when the system
+// says nothing more: when Pinky last had it connected, also before Pinky
+// last started. Before the Reconnect button.
+func (msgs Messages) PhoneLastConnected(when time.Time) string {
+	return Catalog.Format(msgs.locale, "phoneLastConnected", map[string]any{"when": when})
+}
+
 // PhoneLockedWiFiDetail says "Unlock it to use it with Pinky. Over Wi-Fi, Pinky connects to an iPhone or iPad only once it's unlocked, so it doesn'…"
 // in the language the app shows.
 //

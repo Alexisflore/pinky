@@ -106,6 +106,11 @@ type DeviceView struct {
 	// or a window opens again: the unlock card says so, as after a wrong
 	// PIN from the computer.
 	UnlockRefused bool
+	// LastSeen is when Pinky last had the phone connected, for a phone
+	// that is offline now: when it disconnected in this run, or, for one
+	// not back since Pinky started, what Pinky recorded before (seen.go).
+	// Zero while it is connected, and when Pinky does not know.
+	LastSeen time.Time
 }
 
 // Features are the optional driver capabilities the client has controls for.

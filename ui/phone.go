@@ -130,6 +130,10 @@ func (a *app) phoneCenter(c *mg.Context, d gateway.DeviceView) {
 				detail = networkOfflineText(d)
 			case detail == "" && d.Info.Virtual:
 				detail = locales.PhoneVirtualNotRunning()
+			case detail == "" && !d.LastSeen.IsZero():
+				// Also a phone not back since Pinky started
+				// (internal/gateway/seen.go).
+				detail = locales.PhoneLastConnected(d.LastSeen)
 			case detail == "":
 				detail = locales.PhoneNotConnected()
 			default:

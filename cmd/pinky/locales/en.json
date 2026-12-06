@@ -8256,6 +8256,16 @@
   "@phoneKindSimulator": {
     "description": "After iPhone or the iOS version in a phone's header and Settings › Phones, for an iOS Simulator, as USB is for a phone on a cable."
   },
+  "phoneLastConnected": "Last connected {when, date, ::MMMdjmm}. Pinky connects again by itself once it's back.",
+  "@phoneLastConnected": {
+    "description": "Under phoneOffline for a phone that is not connected now, when the system says nothing more: when Pinky last had it connected, also before Pinky last started. Before the Reconnect button.",
+    "placeholders": {
+      "when": {
+        "type": "DateTime",
+        "example": "Dec 4, 4:54 PM"
+      }
+    }
+  },
   "phoneLockedWiFiDetail": "Unlock it to use it with Pinky. Over Wi-Fi, Pinky connects to an iPhone or iPad only once it's unlocked, so it doesn't wake its screen.",
   "@phoneLockedWiFiDetail": {
     "description": "Under phoneLockedWiFiTitle."

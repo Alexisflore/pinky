@@ -156,6 +156,10 @@ type device struct {
 	// unlistedAt is when its provider stopped listing the phone; zero
 	// while it is listed.
 	unlistedAt time.Time
+	// lastSeen is when Pinky last had the phone connected, once it is
+	// not: when it went offline, or its record's for a phone not back
+	// since Pinky started (seen.go).
+	lastSeen time.Time
 	// hide is what reads need to hide blocked apps' notifications and
 	// cards (hidden.go); nil until a read needs it.
 	hide *hideState

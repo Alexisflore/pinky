@@ -283,6 +283,10 @@ func (p *onlyProvider) allow(id string) {
 	p.mu.Unlock()
 }
 
+// MayUse reports whether Pinky may use the phone: the gateway gives the
+// others it has records of no cards at start (gateway.limitedProvider).
+func (p *onlyProvider) MayUse(id string) bool { return p.allowed(id) }
+
 func (p *onlyProvider) List(ctx context.Context) ([]driver.Info, error) {
 	infos, err := p.Provider.List(ctx)
 	out := infos[:0]

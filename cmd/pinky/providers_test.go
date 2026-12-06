@@ -112,6 +112,38 @@ func TestDeviceFilterKeepsPairing(t *testing.T) {
 	}
 }
 
+// TestDeviceFilterMayUse checks that under PINKY_DEVICES the provider says
+// which phones Pinky may use, also those paired through it since, so the
+// gateway gives the others it has records of no cards at start
+// (internal/gateway/seen.go).
+func TestDeviceFilterMayUse(t *testing.T) {
+	t.Setenv("PINKY_DEVICES", "usb-phone")
+	saved := providerFactories
+	t.Cleanup(func() { providerFactories = saved })
+	providerFactories = []func(*slog.Logger) (driver.Provider, error){
+		func(*slog.Logger) (driver.Provider, error) { return &pairingProvider{}, nil },
+	}
+	ps := realProviders(slog.New(slog.DiscardHandler))
+	u, ok := ps[0].(interface{ MayUse(id string) bool })
+	if !ok {
+		t.Fatalf("%T does not say which phones Pinky may use", ps[0])
+	}
+	if !u.MayUse("usb-phone") || u.MayUse("other-phone") || u.MayUse("qr-phone") {
+		t.Error("MayUse is not PINKY_DEVICES")
+	}
+	ctx := context.Background()
+	pg, err := ps[0].(driver.Pairer).StartPairing(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pg.Wait(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if !u.MayUse("qr-phone") {
+		t.Error("Pinky may not use the phone the person paired")
+	}
+}
+
 // limitedProvider leaves alone, by itself, the phones Pinky may not use.
 type limitedProvider struct {
 	pairingProvider

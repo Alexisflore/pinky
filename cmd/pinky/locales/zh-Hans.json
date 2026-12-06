@@ -1232,6 +1232,7 @@
   "phoneKeysAgentScreen": "{agent} 正在自己的屏幕上工作。切换到手机的屏幕才能使用手机。",
   "phoneKindEmulator": "模拟器",
   "phoneKindSimulator": "模拟器",
+  "phoneLastConnected": "上次连接：{when, date, ::MMMdjmm}。它回来后，Pinky 会自动重新连接。",
   "phoneLockedWiFiDetail": "解锁后即可在 Pinky 中使用。通过 Wi-Fi 时，Pinky 会等 iPhone 或 iPad 解锁后再连接，以免唤醒它的屏幕。",
   "phoneLockedWiFiTitle": "{phone} 已锁定",
   "phoneMoreControls": "更多手机控制",
