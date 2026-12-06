@@ -350,8 +350,13 @@ func (d *Device) observeRAX(ctx context.Context, opt driver.ObserveOptions, st *
 	if web := hasWeb(els); web || st.Complete {
 		// A read that ended early (the app's own two or three elements
 		// before the phone stopped answering) does not tell that a page
-		// is gone.
-		d.noteReadWeb(web)
+		// is gone. The page's app is kept only where the read could
+		// tell it, as for knewFront below.
+		var id string
+		if named {
+			id = s.App.ID
+		}
+		d.noteReadWeb(web, id, start)
 	}
 	parts.app = time.Since(start)
 	if gate != nil {

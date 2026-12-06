@@ -11,8 +11,8 @@ import (
 // read falls back to the inspector's walk, whose elements' process names
 // the app (observeInspector). The walk can come back empty, when the daemon
 // does not answer, or with elements of a process Pinky cannot name; and a
-// read after one that showed web content goes without the walk. Such a
-// read has only the picture's text. It used to be named from the inspector
+// read after one that showed web content may go without the walk
+// (observe.go). Such a read has only the picture's text. It used to be named from the inspector
 // session's app states, which fell back to the home screen when the
 // session had heard of no app, as it has not on iOS 27 of an app that was
 // in front since before it connected. The gateway then let the read take

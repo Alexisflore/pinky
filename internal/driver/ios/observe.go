@@ -249,7 +249,7 @@ func (d *Device) observeWithStats(ctx context.Context, opt driver.ObserveOptions
 		// through lockdown over usbmuxd): say what remoteAXService said.
 		return nil, st, fmt.Errorf("reading the screen: %w", err)
 	}
-	s, st, err = d.observeInspector(ctx, opt, st, !d.lastReadWeb())
+	s, st, err = d.observeInspector(ctx, opt, st)
 	// The daemon may be stuck, which only restarting the iPhone mends
 	// (axstuck.go).
 	return s, st, d.followStuck(ctx, st, err, lerr == nil)
@@ -264,27 +264,124 @@ func (d *Device) observeWithStats(ctx context.Context, opt driver.ObserveOptions
 // rows into a task. A native list (Settings) does not scroll under it.
 //
 // So when the last read remoteAXService answered showed web content, a
-// read it fails for goes without the walk, until one it answers shows
-// none: the picture's text alone, marked partial, under the app knownFront
-// names (knownfront.go), for which the inspector is only pinged. Once it
-// names none (the read that named the app began lastFrontKeep ago, or
-// another app came to the front since), such reads fail until
-// remoteAXService answers again, even after the person left the page: a
-// walk would scroll the page, and nothing else tells the app.
+// read it fails for goes without the walk: the picture's text alone,
+// marked partial, under the app knownFront names (knownfront.go), for which
+// the inspector is only pinged. Once it names none (the read that named the
+// app began lastFrontKeep ago, or another app came to the front since),
+// such reads fail: a walk would scroll the page, and nothing else tells the
+// app.
+//
+// That used to last until a read remoteAXService answered showed no web
+// content, even after the page was gone; and a heavy page can keep
+// remoteAXService from answering while it is open (GitHub issue #285:
+// every read failed for minutes, though the daemon answered every ping,
+// until the agent stopped the page's app). So the record also keeps the
+// app that read named in front, where screenApp could tell it, and reads
+// walk again once Pinky itself took that app off the screen (mayWalk): it
+// launched another app or pressed Home, or it stopped that app, which ends
+// its page and the record. A stop also has the next read ask
+// remoteAXService at once, not after raxRecheckFailures. Only what Pinky
+// did counts. The inspector session's app states would say the app left
+// when iOS woke another in the background (it reports those in the
+// foreground too), and a walk let through then scrolls the page the person
+// reads; a person who leaves the page by hand changes nothing.
+//
+// Reads go without the walk again once the app may be back: Pinky launched
+// it again, the inspector session was told of it coming to the foreground
+// or began to listen after Pinky took it away (so may have missed that), or
+// a walk's elements were its own. A wrong guess here costs reads that fail,
+// as before. A record without an app holds until remoteAXService answers.
+//
+// Reads overlap. As with knewFront, a read changes the record only when it
+// began after the record was made or Pinky last took the app away or
+// brought it back: one that began before does not undo that when it ends.
 
-// noteReadWeb remembers whether a read remoteAXService answered showed web
-// content.
-func (d *Device) noteReadWeb(web bool) {
-	d.svcMu.Lock()
-	d.readWeb = web
-	d.svcMu.Unlock()
+// webRead is the record of web content that reads remoteAXService fails for
+// go by (see above). The zero value is a phone not read yet: no page.
+type webRead struct {
+	shown bool      // the last read remoteAXService answered showed web content
+	app   string    // the app it named in front; "" when it could not tell
+	at    time.Time // when that read began, or Pinky last took the app away or brought it back
+	away  bool      // Pinky took the app away since: it launched another app or pressed Home
 }
 
-// lastReadWeb is what noteReadWeb remembered.
-func (d *Device) lastReadWeb() bool {
+// noteReadWeb records what a read remoteAXService answered, which began at
+// at, found: whether it showed web content, and the app it named in front
+// ("" when it could not tell).
+func (d *Device) noteReadWeb(web bool, app string, at time.Time) {
 	d.svcMu.Lock()
 	defer d.svcMu.Unlock()
-	return d.readWeb
+	if !at.Before(d.readWeb.at) {
+		d.readWeb = webRead{shown: web, app: app, at: at}
+	}
+}
+
+// launchedApp records that the phone answered Pinky's launch of app id: a
+// page of another app went behind it, and one of id's may be back.
+func (d *Device) launchedApp(id string) {
+	d.svcMu.Lock()
+	defer d.svcMu.Unlock()
+	if w := &d.readWeb; w.shown && w.app != "" {
+		w.away, w.at = id != w.app, time.Now()
+	}
+}
+
+// pressedHome records that Pinky pressed Home: the page went behind the
+// home screen.
+func (d *Device) pressedHome() {
+	d.svcMu.Lock()
+	defer d.svcMu.Unlock()
+	if w := &d.readWeb; w.shown && w.app != "" {
+		w.away, w.at = true, time.Now()
+	}
+}
+
+// stoppedApp records that Pinky stopped app id, or found it not running: a
+// page of its own is gone. Whatever the app, the next read asks
+// remoteAXService again at once: a heavy page may be what kept it from
+// answering, and the gateway reads the screen right after a stop. Only an
+// agent's phone_app stops apps.
+func (d *Device) stoppedApp(id string) {
+	d.svcMu.Lock()
+	defer d.svcMu.Unlock()
+	if w := &d.readWeb; w.shown && w.app != "" && w.app == id {
+		*w = webRead{at: time.Now()}
+	}
+	d.raxErr, d.raxFailedAt = nil, time.Time{}
+}
+
+// walkNamed records that a walk which began at at found the elements of
+// app id: the page's app, if Pinky took it away, is back.
+func (d *Device) walkNamed(id string, at time.Time) {
+	d.svcMu.Lock()
+	defer d.svcMu.Unlock()
+	if w := &d.readWeb; w.shown && w.away && w.app == id && !at.Before(w.at) {
+		w.away, w.at = false, at
+	}
+}
+
+// mayWalk reports whether a read remoteAXService failed for may walk (see
+// above), by the record and what the inspector session a was told.
+func (d *Device) mayWalk(a inspector) bool {
+	d.svcMu.Lock()
+	w := d.readWeb
+	d.svcMu.Unlock()
+	switch {
+	case !w.shown:
+		return true
+	case w.app == "" || !w.away:
+		return false
+	}
+	apps, since, ok := a.events()
+	if !ok || since.After(w.at) {
+		return false // the session may have missed the app coming back
+	}
+	for _, e := range apps {
+		if e.id == w.app && e.state == appForeground && e.at.After(w.at) {
+			return false
+		}
+	}
+	return true
 }
 
 func hasWeb(els []raxElement) bool {
@@ -324,19 +421,21 @@ var errAppUnknown = errors.New("cannot tell which app is on screen")
 // the screen is partial; when neither names one, the read fails
 // (knownfront.go).
 //
-// With walk false the walk is left out (see "The inspector walk and web
-// pages" above): the inspector is only pinged, and the screen is the
+// When mayWalk says no (see "The inspector walk and web pages" above), the
+// walk is left out: the inspector is only pinged, and the screen is the
 // picture's text, partial.
-func (d *Device) observeInspector(ctx context.Context, opt driver.ObserveOptions, st ObserveStats, walk bool) (*screen.Screen, ObserveStats, error) {
+func (d *Device) observeInspector(ctx context.Context, opt driver.ObserveOptions, st ObserveStats) (*screen.Screen, ObserveStats, error) {
 	start := time.Now()
 	st.Source = "inspector"
-	if !walk {
-		st.Source = "picture"
-	}
 	insp, err := d.inspectorReady(ctx)
 	if err != nil {
 		st.WalkError = err
 		return nil, st, err
+	}
+	walkAt := time.Now()
+	walk := d.mayWalk(insp)
+	if !walk {
+		st.Source = "picture"
 	}
 	var wg sync.WaitGroup
 	var nodes []axNode
@@ -401,6 +500,9 @@ func (d *Device) observeInspector(ctx context.Context, opt driver.ObserveOptions
 	}
 	si := d.screen()
 	app, fromWalk := d.walkApp(ctx, nodes, locked)
+	if fromWalk {
+		d.walkNamed(app.ID, walkAt)
+	}
 	switch {
 	case locked:
 		d.forgetFront(start)

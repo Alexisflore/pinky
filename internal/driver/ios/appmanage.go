@@ -252,7 +252,11 @@ func (d *Device) UninstallApp(ctx context.Context, id string) error {
 // found by its executable in the app's bundle, as swiping it away ends it.
 // Its extensions (widgets, keyboards) run on.
 func (d *Device) StopApp(ctx context.Context, id string) error {
-	return d.gone(d.stopApp(ctx, id))
+	err := d.stopApp(ctx, id)
+	if err == nil {
+		d.stoppedApp(id) // its web page is gone (observe.go)
+	}
+	return d.gone(err)
 }
 
 func (d *Device) stopApp(ctx context.Context, id string) error {

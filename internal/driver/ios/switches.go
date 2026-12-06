@@ -277,6 +277,7 @@ func (d *Device) launchLocale(ctx context.Context, app string, loc driver.Locale
 	// Relaunching ends the same way when sent twice, so a connection that
 	// drops before the phone answers is tried again once.
 	svc := coreDevice(d.link().entry, appService)
+	svc.dial = d.appDial
 	defer svc.Close()
 	c, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
@@ -285,6 +286,7 @@ func (d *Device) launchLocale(ctx context.Context, app string, loc driver.Locale
 	if err != nil {
 		return fmt.Errorf("launch %s: %w", id, err)
 	}
+	d.launchedApp(id) // as startApp
 	return nil
 }
 
