@@ -92,6 +92,9 @@ func TestParseSignatures(t *testing.T) {
 		{"leading zeros dropped", current("1f2e3d"), "1f2e3d"},
 		{"one digit", current("1"), "1"},
 		{"digest", current(digest), ""},
+		// As an Android 17 preview prints it (issue #279), which 2026.1206.4
+		// took for a signer named by the first digit.
+		{"digest in upper case", current(strings.ToUpper(digest)), ""},
 		{"upper case", current(strings.ToUpper(OldPublicSigner)), ""},
 		{"nine digits", current("1f2e3d4c5"), ""},
 		{"not hex", current("5ca1ab1e-0"), ""},
