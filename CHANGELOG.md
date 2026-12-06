@@ -2,7 +2,7 @@
 
 What changed for people in each release of Pinky, newest first. A version is the release's date in Asia/Shanghai and that day's count: 2026.1107.2 is the second release of 7 November 2026. Notes wait under "Unreleased" until the next release takes them; see [docs/RELEASING.md](docs/RELEASING.md).
 
-## Unreleased
+## 2026.1206.8 (2026-12-06)
 
 - An iPad that waits on Wi-Fi to be unlocked is now told to unlock “the iPad” instead of “the iPhone”, in its status line in English, in `pinky devices` and in what agents read.
 - When Pinky on your Android phone is signed with another key, so that only a reinstall can update it, Pinky on the computer no longer reinstalls it by itself: the phone's page says why and which of the app's data a reinstall deletes (saved API keys, scheduled tasks, Activity, Memory and settings), and Reinstall asks you first. `pinky companion install` reinstalls it only with `-replace`. For a copy signed with the old public key, the page also says why to reinstall it soon. Thanks @LumenYoung for reporting it.

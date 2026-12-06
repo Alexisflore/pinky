@@ -2,7 +2,7 @@
 
 Pinky 每个版本给用户带来了哪些变化，最新的在最前面。版本号是发布当天的日期（Asia/Shanghai 时区）加上当天的序号：2026.1107.2 是 2026 年 11 月 7 日的第二个版本。还没发布的说明先放在“Unreleased”下面，由下一个版本带走。英文版见 [CHANGELOG.md](CHANGELOG.md)；发布流程见 [docs/RELEASING.md](docs/RELEASING.md)。
 
-## Unreleased
+## 2026.1206.8 (2026-12-06)
 
 - iPad 在 Wi-Fi 上锁着、等你解锁时，英文状态栏、`pinky devices` 和给智能体的提示现在会让你解锁 “the iPad”，不再误写成 “the iPhone”。
 - Android 手机上的 Pinky 如果是用其他密钥签名的、只能重新安装才能更新，电脑上的 Pinky 不再自己动手重装：手机页面会说明原因，以及重新安装会删掉它的哪些数据（保存的 API 密钥、定时任务、「活动」里的记录、「记忆」和设置），点「重新安装」时会先问你。`pinky companion install` 也只有加上 `-replace` 才会重装。对用公开的旧密钥签名的版本，页面还会说明为什么要尽快重装。感谢 @LumenYoung 反馈。
