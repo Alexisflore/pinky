@@ -2,7 +2,7 @@
 
 What changed for people in each release of Pinky, newest first. A version is the release's date in Asia/Shanghai and that day's count: 2026.1107.2 is the second release of 7 November 2026. Notes wait under "Unreleased" until the next release takes them; see [docs/RELEASING.md](docs/RELEASING.md).
 
-## Unreleased
+## 2026.1207.1 (2026-12-07)
 
 - On Android, when an agent working on the background display hands the phone to you, Pinky now first moves its apps to the phone's own screen, so you can finish the step there, such as confirming an install, signing in or entering a code. The rest of the task continues on that screen. Thanks @LumenYoung for reporting it.
 
