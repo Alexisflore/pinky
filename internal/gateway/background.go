@@ -399,6 +399,104 @@ func (g *Gateway) useOwnScreen(l *lease) bool {
 	return true
 }
 
+// A handoff an agent opens while it works on a background display first
+// moves the apps open there to the phone's own screen (driver.AppMover,
+// GitHub issue #289). On the display they are out of the person's reach:
+// the phone does not show it, its mirror takes no input, and opening the
+// app on the phone brings up its task on the display again. So whatever
+// the agent hands over in them (an install to confirm, a sign-in, a code
+// to type) the person could not do. The task then works on the phone's own
+// screen for the rest of it, as when an app refuses the display, and the
+// phone's screen is turned on, never unlocked: a locked phone shows its
+// lock screen, and the app is in front once the person unlocks it.
+//
+// Nothing moves for a handoff that only asks for the unlock or for the
+// step a phone waits for, nor while the person holds the phone (Take over
+// is how they use their own apps during background work, which the agent's
+// apps would cover), nor from a display with no app open. When the app in
+// front cannot be moved, the display stays open, as closing it would close
+// the app; the handoff opens all the same and the agent hears that the
+// person may not reach the app.
+
+// moveAppsTimeout bounds moving the apps for a handoff: a few shell
+// commands on Android.
+const moveAppsTimeout = 15 * time.Second
+
+// What the agent hears of the apps a handoff moved (handoffStuckNote: could
+// not move, with why).
+const (
+	handoffMovedNote = "For the handoff, the apps open on the background display moved to the phone's own screen, " +
+		"where the person can reach them and where the task continues."
+	handoffStuckNote = "Pinky could not move the apps open on the background display to the phone's own screen for the handoff (%v), " +
+		"so the app may still be on that display, where the person cannot reach it. If they need it, once the handoff ends " +
+		"call phone_connect again with the same task and own_screen: true, open the app on the phone's own screen and hand off again."
+)
+
+// moveForHandoff moves the apps on the lease's background display to the
+// phone's own screen for a handoff about to open, as described above. It
+// returns what the agent hears of it, "" when nothing was to move, or a
+// result when the handoff cannot open now. The caller holds nothing.
+func (g *Gateway) moveForHandoff(ctx context.Context, l *lease) (string, *Result) {
+	d := l.dev
+	g.mu.Lock()
+	bg := l.bg
+	skip := bg == nil || d.person || l.ended
+	g.mu.Unlock()
+	m, ok := bg.(driver.AppMover)
+	if skip || !ok {
+		return "", nil
+	}
+	// No action reads or acts on the display meanwhile.
+	if !lockAct(ctx, d) {
+		if ctx.Err() != nil {
+			return "", errResult(ErrInternal, "The call was cancelled. Nothing was done.")
+		}
+		return "", busyOutOfTime(g.opt.CallBudget)
+	}
+	g.mu.Lock()
+	same := l.bg == bg && !d.person && !l.ended
+	g.mu.Unlock()
+	if !same {
+		d.act.Unlock()
+		return "", nil
+	}
+	mctx, cancel := context.WithTimeout(ctx, moveAppsTimeout)
+	moved, err := m.MoveAppsToMain(mctx)
+	cancel()
+	if err != nil {
+		d.act.Unlock()
+		g.log.Warn("moving the apps on the background display for a handoff", "device", d.id, "moved", moved, "err", err)
+		return fmt.Sprintf(handoffStuckNote, err), nil
+	}
+	if moved == 0 {
+		d.act.Unlock()
+		return "", nil
+	}
+	g.mu.Lock()
+	if l.bg == bg {
+		// Closing the display closes what is left on it.
+		g.leaveBackgroundLocked(l, "")
+	}
+	g.mu.Unlock()
+	d.act.Unlock()
+	g.log.Info("moved the apps on the background display to the phone's own screen for a handoff", "device", d.id, "apps", moved)
+	g.wake(ctx, d)
+	return handoffMovedNote, nil
+}
+
+// takeMovedNote returns what the agent heard when handoff id opened of the
+// apps it moved, if any, for the handoff's last result, and forgets it.
+func (g *Gateway) takeMovedNote(l *lease, id string) string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if l.movedFor != id {
+		return ""
+	}
+	note := l.movedNote
+	l.movedFor, l.movedNote = "", ""
+	return note
+}
+
 // sameDevice compares two devices without panicking on a type that cannot
 // be compared.
 func sameDevice(a, b driver.Device) (same bool) {

@@ -212,6 +212,42 @@ type bgDisplay struct {
 	// goneOnRead makes the next read find the display gone, as when it
 	// closes during a call.
 	goneOnRead error
+	// moveErr makes MoveAppsToMain fail without moving anything; moves
+	// counts its calls.
+	moveErr error
+	moves   int
+}
+
+// MoveAppsToMain implements driver.AppMover: the app open on the display,
+// if any, moves to the phone's own screen, and the display is left with
+// none.
+func (b *bgDisplay) MoveAppsToMain(context.Context) (int, error) {
+	b.mu.Lock()
+	b.moves++
+	err := b.moveErr
+	b.mu.Unlock()
+	if err != nil {
+		return 0, err
+	}
+	app := b.Current()
+	if app == "home" {
+		return 0, nil // no app open
+	}
+	b.x.Show(app)
+	b.Show("home")
+	return 1, nil
+}
+
+func (b *bgDisplay) failMoves(err error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.moveErr = err
+}
+
+func (b *bgDisplay) moveCount() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.moves
 }
 
 // end closes the display by itself, as when its session ends.
@@ -270,6 +306,7 @@ func (b *bgDisplay) isClosed() bool {
 var (
 	_ driver.LockReporter = (*bgDisplay)(nil)
 	_ driver.Ender        = (*bgDisplay)(nil)
+	_ driver.AppMover     = (*bgDisplay)(nil)
 )
 
 type extraProvider struct {
