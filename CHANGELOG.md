@@ -2,7 +2,7 @@
 
 What changed for people in each release of Pinky, newest first. A version is the release's date in Asia/Shanghai and that day's count: 2026.1107.2 is the second release of 7 November 2026. Notes wait under "Unreleased" until the next release takes them; see [docs/RELEASING.md](docs/RELEASING.md).
 
-## Unreleased
+## 2026.1206.7 (2026-12-06)
 
 - Agents working read-only can now type into Proton Mail's search box on Android, and into other search boxes that don't say they are one but have a "Close search" button beside them or a heading such as "Recent searches" on the page. Thanks @LumenYoung for reporting it.
 
