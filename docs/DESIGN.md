@@ -205,13 +205,13 @@ Every action tool also takes `device?` (required when the session holds more tha
 screen 1080x2400 · app: Dinely (com.dinely.app) · portrait · keyboard hidden · focus [14]
 toast: "Added to cart"
 [3]  button "Back" @40,88
-[12] list "Cart" scrollable
+[12] list "Cart" @540,1200 scrollable
 [14] input "Note for the restaurant" @180,640 focused
 [15] button "Place order · $12.80" @360,800
 ocr "Delivery in 25–35 min" @200,300
 ```
 
-- One element per line: `[ref] role "label" @x,y state`. Coordinates are pixels of the screenshot the agent would receive, whose size opens every full screen.
+- One element per line: `[ref] role "label" @x,y state`. Coordinates are pixels of the screenshot the agent would receive, whose size opens every full screen. An element the read could not place has no `@x,y` (an iPhone or iPad read without its accessibility service places elements by their text only), and the first result that lists one says why.
 - A ref is a hash of role, label, ancestry and position among identical siblings; it stays the same while all four do.
 - After an action the result is a diff: lines start with `+` (added), `-` (removed) or `~` (changed). A new app, or a diff longer than the screen, sends the full screen.
 - Areas the accessibility tree cannot read (canvas, games, mini-programs, Flutter apps without semantics labels) are filled with `ocr` lines from local OCR. A screenshot is sent only on request or when OCR is not enough.

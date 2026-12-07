@@ -18,7 +18,9 @@ const reasonTookOver = "took_over"
 // panel, which the person needs at once: s must come from a read just
 // before, and a blocked app is never captured. It costs no extra read,
 // unlike screenshot, which agents get. History screenshots are taken in
-// the background instead (shots.go).
+// the background instead (shots.go). It ends approvalReserve before the
+// call's budget, as the wait for the decision does, and the panel opens
+// without a picture when the phone is slower than that.
 func (g *Gateway) rawShot(ctx context.Context, d *device, s *screen.Screen) image.Image {
 	if s == nil {
 		return nil
@@ -30,7 +32,7 @@ func (g *Gateway) rawShot(ctx context.Context, d *device, s *screen.Screen) imag
 	if dev == nil {
 		return nil
 	}
-	img, err := g.shotOf(ctx, d, dev, bg)
+	img, err := g.shotBefore(ctx, d, dev, bg, budgetBefore(ctx, time.Now().Add(observeTimeout), approvalReserve))
 	if err != nil {
 		return nil
 	}

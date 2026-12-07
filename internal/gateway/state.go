@@ -255,6 +255,10 @@ type lease struct {
 	endedBy  string // an Outcome
 	// baseline is the last screen the agent received, for diffs.
 	baseline *screen.Screen
+	// unplaced is set when the last screen the agent received listed
+	// elements without a position, which it was told of
+	// (unplacedNoteLocked): it hears why again only after a screen without.
+	unplaced bool
 	// mark is what the gateway knew of input when baseline was set, and
 	// calls counts the agent's calls that may change the screen (all but
 	// reads) from their start: together they tell an app that came to the

@@ -394,7 +394,7 @@ func (g *Gateway) gateOnce(l *lease, approvalID string, action, fresh bool, use 
 	// (switchWait).
 	wctx, cancel := context.WithTimeout(l.ctx, max(g.opt.CallBudget-switchReserve, g.opt.CallBudget/2))
 	defer cancel()
-	g.recoverLost(wctx, l) // the device service lost it (servicerestart.go)
+	g.recoverLost(wctx, l, time.Time{}) // the device service lost it (servicerestart.go)
 	g.mu.Lock()
 	d := l.dev
 	for !l.ended && g.waitMovingLocked(wctx, d) {
@@ -2716,6 +2716,21 @@ var errNoAppShot = errors.New("Pinky cannot tell which app is on the screen yet,
 // notifications from blocked apps.
 var errLockedShot = errors.New("the phone is locked, and its lock screen can show notifications from blocked apps")
 
+// errShotTooSlow means the phone answered too slowly for a screenshot and
+// the read that checks it to fit in the call's budget: none was taken, or
+// the one taken came too late to be checked and was dropped.
+var errShotTooSlow = errors.New("the phone answered too slowly to take a screenshot within the call's time")
+
+// A screenshot for an agent fits in the call's budget (budget.go) with the
+// read that checks it (screenshot): the driver's call ends as long before
+// the budget does as the read before it took, and at least minCheckRead
+// before. One that would have less than minShotTime is not taken.
+// Variables for tests.
+var (
+	minShotTime  = 2 * time.Second
+	minCheckRead = 3 * time.Second
+)
+
 // shotCover counts the boxes a screenshot got: over one-time codes, and
 // over blocked apps' notifications and cards (hidden.go).
 type shotCover struct{ codes, hidden int }
@@ -2725,8 +2740,11 @@ type shotCover struct{ codes, hidden int }
 // foreground app changed, is blocked or unknown, or the phone locked, so a
 // blocked app that comes to the front in between is never captured. What
 // the reads hid of blocked apps is covered (coverHidden), and so are
-// one-time codes (coverCodes).
-func (g *Gateway) screenshot(ctx context.Context, d *device, s *screen.Screen) (img image.Image, cov shotCover, err error) {
+// one-time codes (coverCodes). The screenshot and the read after it fit in
+// the call's budget, the read getting at least as long as the read of s
+// took (read); when they do not, it returns errShotTooSlow, and never a
+// picture that read did not check.
+func (g *Gateway) screenshot(ctx context.Context, d *device, s *screen.Screen, read time.Duration) (img image.Image, cov shotCover, err error) {
 	dev, bg := g.screenOf(d)
 	if dev == nil {
 		return nil, cov, driver.ErrOffline
@@ -2743,11 +2761,15 @@ func (g *Gateway) screenshot(ctx context.Context, d *device, s *screen.Screen) (
 	if _, unplaced := hiddenPlaces(1, 1, s); unplaced {
 		return nil, cov, errHiddenShot
 	}
-	img, err = g.shotOf(ctx, d, dev, bg)
+	end := budgetBefore(ctx, time.Now().Add(observeTimeout), max(read, minCheckRead))
+	img, err = g.shotBefore(ctx, d, dev, bg, end)
 	if err != nil {
 		return nil, cov, err
 	}
 	after, err := g.observe(ctx, d, false)
+	if errors.Is(err, errOutOfTime) {
+		return nil, cov, fmt.Errorf("%w: %w", errShotTooSlow, err)
+	}
 	if err != nil {
 		return nil, cov, err
 	}
@@ -2849,6 +2871,61 @@ const unsettledMessage = "The screen kept changing (an animation or a live page)
 	"this read has no refs, only the app, lock and keyboard state and any text OCR read from a picture of the screen, " +
 	"which may already be out of date. Tap by x and y, ask for a screenshot (phone_observe screenshot: true) to see the screen, " +
 	"or use phone_key (back, home) to leave the page; keys work as usual."
+
+// unplacedAppleNote goes with a screen of an iPhone or iPad (%s) that
+// lists elements without a position (no @x,y): when its remoteAXService
+// does not answer, the iOS driver reads the screen through the
+// accessibility inspector's walk, which gives no frames; an element gets
+// the place where OCR finds its label, so icons, and elements scrolled out
+// of view, have none (GitHub issue #291). unplacedNote is the same for
+// other phones.
+const (
+	unplacedAppleNote = "Elements without @x,y have no position in this read: the %s's accessibility service did not answer, " +
+		"so Pinky read the screen another way, which places an element only by its text on the screen (one scrolled out of view has none). " +
+		"To act on one, observe again, or tap by x and y from a screenshot (phone_observe screenshot: true)."
+	unplacedNote = "Elements without @x,y have no position in this read: the phone did not say where they are. " +
+		"To act on one, observe again, or tap by x and y from a screenshot (phone_observe screenshot: true)."
+)
+
+// hasUnplaced reports whether s lists an element without a position, OCR's
+// lines aside, and those listed without one whatever the read: what Pinky
+// hid of a blocked app and could not place (hidden.go: its card in recent
+// apps, its banner), whose line says what it is; an iPhone's banner whose
+// frames are another process's (screen.NotificationID); and
+// AssistiveTouch's open menu, which the iOS driver lists without one on
+// purpose (reach.go). Reading the screen again places none of them, and
+// the note's reasons are not theirs.
+func hasUnplaced(s *screen.Screen) bool {
+	for _, e := range s.Elements {
+		if e.Source == screen.SourceOCR || !e.Bounds.Empty() || e.Hidden || e.Path == assistiveTouchPath {
+			continue
+		}
+		if _, banner := screen.NotificationApp(e.ID); !banner {
+			return true
+		}
+	}
+	return false
+}
+
+// unplacedNoteLocked returns the note on elements without a position for
+// s, the screen of a result for the agent, when s lists one and the last
+// screen the agent received did not, and notes whether s does: the agent
+// hears why once, as such reads begin, not with every one of them.
+func (g *Gateway) unplacedNoteLocked(l *lease, s *screen.Screen) string {
+	told := l.unplaced
+	l.unplaced = hasUnplaced(s)
+	switch {
+	case !l.unplaced || told:
+		return ""
+	case l.dev.info.Platform == driver.IOS:
+		kind := "iPhone"
+		if strings.HasPrefix(l.dev.info.Model, "iPad") {
+			kind = "iPad"
+		}
+		return fmt.Sprintf(unplacedAppleNote, kind)
+	}
+	return unplacedNote
+}
 
 // settle waits until the screen stops changing, up to limit. A limit of 0,
 // or under a millisecond, does not wait, and reports the screen as not

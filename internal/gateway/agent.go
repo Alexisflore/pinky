@@ -157,6 +157,10 @@ type Result struct {
 	// before what it waited for came, or a swipe with until before its text
 	// showed (batchstep.go). phone_batch stops there.
 	cut bool
+	// unplaced is the note finish added on elements of the screen without
+	// a position (unplacedNoteLocked), for a swipe with until, which shows
+	// only its last read.
+	unplaced string
 }
 
 // IsError reports whether the result is an error rather than a status.
@@ -527,6 +531,12 @@ func (g *Gateway) finish(l *lease, r *Result) *Result {
 	name := l.dev.name()
 	note := l.bgNote
 	l.bgNote = ""
+	if r.Screen != nil {
+		if n := g.unplacedNoteLocked(l, r.Screen); n != "" {
+			r.unplaced = n
+			note = joinNote(note, n)
+		}
+	}
 	g.mu.Unlock()
 	if note != "" {
 		r.Message = joinNote(r.Message, note)
@@ -1160,9 +1170,21 @@ func withUnknownApps(res *Result, unknown []unknownApp) *Result {
 // firstScreen reads the whole screen for a new lease, or says which step
 // the phone waits for.
 func (g *Gateway) firstScreen(ctx context.Context, l *lease) *Result {
-	g.recoverLost(ctx, l)
+	// The waits for the phone leave the first read switchReserve of the
+	// call's budget, as taskConnection's do: an MCP client gives up on a
+	// call after about a minute, and the wait after a restart of the device
+	// service (lostBackWait) followed by Pinky opening the phone again
+	// (connectWait) could take longer (GitHub issue #291).
+	wctx, until := ctx, time.Time{}
+	if dl, ok := budgetDeadline(ctx); ok {
+		until = dl.Add(-switchReserve)
+		var cancel context.CancelFunc
+		wctx, cancel = context.WithDeadline(ctx, until)
+		defer cancel()
+	}
+	g.recoverLost(ctx, l, until)
 	g.mu.Lock()
-	for !l.ended && g.waitMovingLocked(ctx, l.dev) {
+	for !l.ended && g.waitMovingLocked(wctx, l.dev) {
 		// Pinky opens it again, or it moves between its cable and Wi-Fi,
 		// as in gateOnce: a phone the device service had lost when the
 		// agent connected may be back by now, brought back by discovery's
@@ -1172,6 +1194,19 @@ func (g *Gateway) firstScreen(ctx context.Context, l *lease) *Result {
 	if waitingLocked(l.dev) {
 		res := setupResultLocked(l.dev, fmt.Sprintf("Connected to %s for “%s”. The phone is connected but waits for a step before Pinky can use it.",
 			l.dev.name(), l.task.title))
+		res.Task = l.task.id
+		g.mu.Unlock()
+		return g.finish(l, res)
+	}
+	if !l.dev.online {
+		// Still away: out of the call's time while it moves to another
+		// connection or Pinky opens it again, which the next call waits
+		// for (gateOnce), or offline. Its status line says which.
+		msg := g.offlineMessageLocked(l.dev)
+		if l.dev.switching != "" {
+			msg = stillMovingMessage(l.dev.name(), l.dev.switching)
+		}
+		res := errResult(ErrDeviceOffline, "%s", msg)
 		res.Task = l.task.id
 		g.mu.Unlock()
 		return g.finish(l, res)
@@ -1203,6 +1238,7 @@ func (g *Gateway) firstScreen(ctx context.Context, l *lease) *Result {
 	g.mu.Lock()
 	person := l.dev.person
 	onBG := l.bg != nil
+	l.unplaced = false // a client connecting again hears of them again
 	g.mu.Unlock()
 	if onBG {
 		// A background display starts empty, without a home screen.
@@ -1555,13 +1591,16 @@ func (s *Session) Observe(ctx context.Context, req ObserveRequest) *Result {
 	}
 	readAt := time.Now()
 	cur, err := g.observeOCR(ctx, l.dev, mode)
+	took := time.Since(readAt) // the read that checks a screenshot gets as long
 	if err != nil && errors.Is(err, driver.ErrOffline) && g.expectedBack(l.dev) {
 		// The phone dropped as it moves between its cable and Wi-Fi, or is
 		// back and being opened: read it again once it is (wifi.go).
 		if res := g.gate(l, req.ApprovalID, false); res != nil {
 			return g.finish(l, res)
 		}
+		start := time.Now()
 		cur, err = g.observeOCR(ctx, l.dev, mode)
+		took = time.Since(start)
 	}
 	var r windowResult
 	if err == nil {
@@ -1570,7 +1609,9 @@ func (s *Session) Observe(ctx context.Context, req ObserveRequest) *Result {
 		cur, r, err = g.windowRead(l, "", false, cur, func() (*screen.Screen, error) {
 			g.settleOwed(ctx, l.dev)
 			readAt = time.Now()
-			return g.observeOCR(ctx, l.dev, mode)
+			s, err := g.observeOCR(ctx, l.dev, mode)
+			took = time.Since(readAt)
+			return s, err
 		})
 	}
 	if err != nil {
@@ -1603,7 +1644,7 @@ func (s *Session) Observe(ctx context.Context, req ObserveRequest) *Result {
 		case blocked:
 			res.Message = strings.TrimSpace(res.Message + " " + blockedShotMessage(g.readsText(l.dev)))
 		default:
-			img, cov, err := g.screenshot(ctx, l.dev, cur)
+			img, cov, err := g.screenshot(ctx, l.dev, cur, took)
 			switch {
 			case err == nil:
 				if req.Screenshot {
@@ -1632,8 +1673,10 @@ func (s *Session) Observe(ctx context.Context, req ObserveRequest) *Result {
 				res.Message = strings.TrimSpace(res.Message + " No screenshot: " + err.Error() + ".")
 			case errors.Is(err, errScreenChanged):
 				res.Message = strings.TrimSpace(res.Message + " No screenshot: the screen changed while it was taken; observe again.")
+			case errors.Is(err, errShotTooSlow):
+				res.Message = strings.TrimSpace(res.Message + " " + noShotTimeMessage(g.opt.CallBudget, req.WaitMS > 0))
 			default:
-				res.Message = strings.TrimSpace(res.Message + " The screenshot failed: " + err.Error())
+				res.Message = strings.TrimSpace(res.Message + " The screenshot failed: " + err.Error() + ".")
 			}
 		}
 		if save != "" && !tried {

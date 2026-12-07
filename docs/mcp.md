@@ -133,6 +133,7 @@ note: "<the person's note>"
 
 - The first line is the status, or `error: <code>` for errors (then the MCP result also has `isError: true`). Details follow as `key: value`, separated by ` · `: `approval_id`, `rule`, `decision`, `settle`, `matched`, `holder`, `setup`, and `no change` when the screen did not change (never after a read that `settle_ms` cut short, which may come before the change).
 - The screen is the format in DESIGN.md: a header line, then events (`toast:`, `notification:`, `dialog:`), then one element per line `[ref] role "label" @x,y state`, then `ocr` lines.
+- An element without `@x,y` has no position in that read. An iPhone or iPad whose `remoteAXService` does not answer is read through the accessibility inspector's walk, which gives no positions: an element gets the place where OCR finds its label, so icons and elements scrolled out of view have none. The first result that lists such elements, after one that listed none, says so once, with what to do: observe again, or tap by `x,y` from a screenshot. The results after it that list some too do not repeat it; `phone_connect` does. Elements that no read would place do not count: AssistiveTouch's open menu, listed without a position on purpose; what Pinky hid of a blocked app (its card in recent apps, its notification) where it could not tell the place, a line labelled "Hidden by Pinky: …"; and an iPhone's banner drawn by another process.
 - `ocr` lines are text read from the screen's pixels that no element shows; they have no ref and are tapped by `x,y`. iPhones add them on every read that shows the agent the screen. Android phones add them where the element tree is empty or sparse over a web view or a canvas (mini-programs and other pages in super-apps' own web views, games, maps), and only there; `phone_observe { ocr: true }` asks for all the text no element shows. OCR uses Vision on macOS and Windows.Media.Ocr on Windows; a computer without it (Linux) marks those Android areas with the state `no_ocr` instead. The picture OCR reads stays in memory and is dropped once read: none is taken of a locked phone, nor of a blocked app the person has not allowed for the task.
 - After an action, only the changes are sent: `+` added, `-` removed, `~` changed (including `~ screen …` for a changed header). A new app, size, orientation or lock state, or a diff longer than the screen, sends the whole screen.
 - `phone_connect`, `phone_observe` and `phone_handoff` always send the whole screen.
@@ -254,6 +255,8 @@ Returns the whole current screen.
 | `screenshot` | boolean | Add a JPEG screenshot at the phone's full resolution, in the screen's pixel space (1125×2436 on an iPhone X-sized screen). Some clients show the model a smaller copy of tool images: to keep or pass on the picture, use `save`. None while the phone is locked or a blocked app is in front |
 | `save` | string | Save that screenshot as a file for a bug report or a pull request, such as `onboarding-1.png`, and return its path ([below](#saving-screenshots-and-reports)). The image itself comes back only with `screenshot: true` |
 | `ocr` | boolean | Add all the text the pixels show that no element does, as `ocr` lines, however complete the list looks (Android adds such lines by itself only where the list is empty or sparse). On a computer without OCR, the result says so |
+
+A screenshot is followed by another read, which checks that the app in front is still the one the screen shows, and both fit in the call's 45 s: the screenshot must end in time to leave the second read as long as the first took (at least 3 s), and none is taken with less than 2 s for it. When the phone answers too slowly for them, the result stays `settled` with the screen but without a picture, and nothing is saved for `save`: "No screenshot: the phone answered too slowly to take one within the call's 45 s. Observe again to get one." (after `wait_ms`: "Observe again without wait_ms to get one."). A picture the second read did not check is never returned.
 
 Works while the person is in control and while an approval is open.
 
@@ -755,13 +758,15 @@ Sent only when the request carries `_meta.progressToken`: while waiting for an a
 
 ### Call time
 
-Every call answers within 45 s of reaching Pinky, however slowly the phone answers: MCP clients give up on a call after about a minute, and some then drop the whole session. The time bounds what Pinky waits for (reading the screen, settling, approvals, `phone_batch` steps, `phone_wait_for`), never an input the phone is already performing. When it runs out:
+Every call answers within 45 s of reaching Pinky, however slowly the phone answers: MCP clients give up on a call after about a minute, and some then drop the whole session. The time bounds what Pinky waits for (reading the screen, screenshots, settling, approvals, `phone_batch` steps, `phone_wait_for`, a phone coming back), never an input the phone is already performing. When it runs out:
 
 - before the action, the call returns `error: internal` saying the phone answered too slowly and nothing was done;
 - after the action, while the screen was read, the result is `uncertain`: the action was sent, so observe before anything else;
 - in `phone_batch`, between steps, between the swipes of a step with `until`, and in a `wait_for` step, the batch stops (above);
 - in `phone_wait_for`, the wait ends with `matched: false` and the last screen read;
-- in an approval wait, the call returns `approval_pending` early enough to leave 10 s for what follows.
+- in an approval wait, the call returns `approval_pending` early enough to leave 10 s for what follows;
+- in `phone_observe` with `screenshot` or `save`, the result is `settled` with the screen and without a picture ([above](#phone_observe));
+- in `phone_connect`, the waits for its phone (one Pinky opens again, one moving to another connection for the task, one the device service lost that Pinky restarted the service for) end 15 s before the call's time does, which the first read gets: the result is `device_offline` with the phone's state ("is offline (Connecting)", or "not back yet" from the move), or `device_needs_setup` (`device_service`) saying that Pinky restarted the service and the phone is not back yet.
 
 An approval's own timeout and `phone_handoff` keep their times: those calls return `approval_pending` and are repeated.
 

@@ -396,6 +396,7 @@ func (g *Gateway) swipeUntil(ctx context.Context, l *lease, c Call, a Action, lo
 	g.mu.Unlock()
 	var evs []screen.Event
 	var r *Result
+	var unplaced string // the note on elements without a position of a read the step does not show
 	swipes := 0
 	found, moved, cut := false, true, false
 	for swipes < limit {
@@ -409,6 +410,9 @@ func (g *Gateway) swipeUntil(ctx context.Context, l *lease, c Call, a Action, lo
 		start := time.Now()
 		r = g.finish(l, g.act(ctx, l, c, a))
 		*longest = max(*longest, time.Since(start))
+		if r.unplaced != "" {
+			unplaced = r.unplaced
+		}
 		if swipes == 0 {
 			// The condition, the text already there and the approval_id are
 			// for the first swipe only.
@@ -422,7 +426,7 @@ func (g *Gateway) swipeUntil(ctx context.Context, l *lease, c Call, a Action, lo
 			if swipes > 0 {
 				r.Message = strings.TrimSpace(fmt.Sprintf("%s without “%s” appearing; then swipe %d: %s",
 					swipedTimes(a, swipes), until, swipes+1, r.Message))
-				g.swipesView(r, base, evs)
+				g.swipesView(r, base, evs, unplaced)
 			}
 			return r
 		}
@@ -455,7 +459,7 @@ func (g *Gateway) swipeUntil(ctx context.Context, l *lease, c Call, a Action, lo
 	r.Message = strings.TrimSpace(msg + " " + r.Message)
 	r.Matched = &found
 	r.cut = cut
-	g.swipesView(r, base, evs)
+	g.swipesView(r, base, evs, unplaced)
 	return r
 }
 
@@ -473,8 +477,10 @@ func swipedTimes(a Action, n int) string {
 
 // swipesView shows the last read of a swipe with until against base, the
 // screen the agent had before the step, with evs, the events of every read
-// on the way: the reads between them were never shown.
-func (g *Gateway) swipesView(r *Result, base *screen.Screen, evs []screen.Event) {
+// on the way: the reads between them were never shown. unplaced is the
+// note on elements without a position that went with one of those reads
+// (Result.unplaced), which the last needs as long as it lists any.
+func (g *Gateway) swipesView(r *Result, base *screen.Screen, evs []screen.Event, unplaced string) {
 	if r.Screen == nil {
 		return
 	}
@@ -486,6 +492,9 @@ func (g *Gateway) swipesView(r *Result, base *screen.Screen, evs []screen.Event)
 		r.Full = true
 	} else {
 		r.Diff = lines
+	}
+	if r.unplaced == "" && unplaced != "" && hasUnplaced(&s) {
+		r.Message, r.unplaced = joinNote(r.Message, unplaced), unplaced
 	}
 }
 
