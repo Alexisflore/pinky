@@ -43,7 +43,7 @@ Install Pinky, connect your phone and add Pinky to your agent. Then ask the agen
 | **Mac** | macOS 13 or later, with Apple silicon or Intel |
 | **Windows** | Windows 10 or 11, 64-bit (x64) |
 | **Linux** | A 64-bit PC (x86-64) with Ubuntu 20.04, Debian 11 or a newer system (glibc 2.29 or later), and GTK 3 |
-| **Android phone** | Android 10 to 17 and a USB cable. Pinky brings its own adb; on Windows some phones need a USB driver, and on Linux USB access ([below](#usb-on-windows-and-linux)) |
+| **Android phone** | Android 10 to 17 and a USB cable. Pinky brings its own adb; on Windows some phones need a USB driver, and on Linux USB access ([below](#usb-on-windows-and-linux)). Huawei phones on HarmonyOS 5 or later (HarmonyOS NEXT) run no Android, and [Pinky on the phone](#pinky-on-the-phone) gets no accessibility permission in their compatibility environment: Pinky can't use them |
 | **iPhone or iPad** | iOS 16 or later and a USB cable. From iOS 17.4, Wi-Fi also works after setup ([below](#iphones-and-ipads-over-wi-fi)). Pinky mounts Apple's developer disk image, which comes with Xcode or can be downloaded from a third-party mirror when you ask ([below](#iphone)). iOS 17.4 to 26 use [Pinky on the iPhone](#iphones-on-ios-174-to-26). iOS 16 to 17.3 use [WebDriverAgent over USB](#iphones-on-ios-16-to-173). |
 | **Simulators and emulators** | Optional, in place of a phone or next to one: an iOS Simulator on a Mac with Xcode, or an Android emulator from Android Studio. You create them there; Pinky starts them ([below](#phones)) |
 | **Agent** | Any agent that can use MCP servers, such as Claude Code, Claude Desktop, Codex or Cursor |

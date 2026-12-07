@@ -43,7 +43,7 @@ Pinky 让任何 Agent（Claude Code、Claude Desktop、Codex、Cursor，或者�
 | **Mac** | macOS 13 或更高版本，Apple 芯片或 Intel 都行 |
 | **Windows** | Windows 10 或 11，64 位（x64） |
 | **Linux** | 64 位 PC（x86-64），Ubuntu 20.04、Debian 11 或更新的系统（glibc 2.29 或更高），以及 GTK 3 |
-| **Android 手机** | Android 10 到 17，一根 USB 线。Pinky 自带 adb；Windows 上个别手机要装 USB 驱动，Linux 上要开放 USB 访问权限（[见下文](#windows-和-linux-上的-usb)） |
+| **Android 手机** | Android 10 到 17，一根 USB 线。Pinky 自带 adb；Windows 上个别手机要装 USB 驱动，Linux 上要开放 USB 访问权限（[见下文](#windows-和-linux-上的-usb)）。运行 HarmonyOS 5 及以后版本（HarmonyOS NEXT）的华为手机没有 Android，[手机上的 Pinky](#手机上的-pinky) 在它们的兼容环境里也拿不到无障碍权限，Pinky 无法使用 |
 | **iPhone 或 iPad** | iOS 16 或更高版本，需要一根 USB 线。iOS 17.4 起，设置后也可以通过 [Wi-Fi](#通过-wi-fi-使用-iphone-和-ipad) 连接。Pinky 可以挂载 Apple 的开发者磁盘映像：它随 Xcode 提供，也可以在你同意后从第三方镜像下载（[详情](#iphone)）。iOS 17.4 到 26 使用 [iPhone 上的 Pinky](#ios-174-到-26-的-iphone)。iOS 16 到 17.3 [通过 USB 使用 WebDriverAgent](#ios-16-到-173-的-iphone) |
 | **模拟器** | 可选，代替手机或者和手机一起用：装了 Xcode 的 Mac 上的 iOS 模拟器，或者 Android Studio 的 Android 模拟器。模拟器在它们那里创建，由 Pinky 启动（[见下文](#手机)） |
 | **Agent** | 任何能用 MCP 服务器的 Agent，比如 Claude Code、Claude Desktop、Codex 或 Cursor |
