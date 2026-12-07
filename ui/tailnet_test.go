@@ -156,6 +156,39 @@ func TestUseAwayFromHome(t *testing.T) {
 	ta.waitFor(t, "off", func() bool { tt.Frame(); return hasText(tt, "Use away from home is off for Pixel 9") })
 }
 
+// TestAwayStoppedThroughTailscale: a phone set up for away from home that
+// restarted and is connected again only through Tailscale at the port
+// Wireless debugging shows, where its adb no longer listens at 5555, offers
+// Turn on again in Settings › Phones, not Turn off.
+func TestAwayStoppedThroughTailscale(t *testing.T) {
+	ta := newTestApp(t, fakeapi.OnePhone)
+	info, err := ta.api.ConnectTailnet(ta.ctx, "100.101.2.2:37123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ta.api.SetPhoneAway(info.ID, driver.Away{On: true, Addr: "100.101.2.2", Port: 5555})
+	ta.sync()
+	ta.page, ta.set.sec = pageSettings, secPhones
+	tt := mg.NewTester(ta.view, 1280, 1400)
+	ta.waitFor(t, "the row", func() bool {
+		tt.Frame()
+		return hasText(tt, "Pixel 8a's adb stopped listening on the network, as it does when the phone restarts.")
+	})
+	if _, ok := tt.Find("Turn off"); ok {
+		t.Fatalf("Turn off offered: %q", tt.Texts())
+	}
+	if err := tt.Click("Turn on again"); err != nil {
+		t.Fatal(err)
+	}
+	ta.waitFor(t, "on", func() bool {
+		tt.Frame()
+		return hasText(tt, "On. When Pixel 8a is away from this computer's network, Pinky reaches it through Tailscale at 100.101.2.2.")
+	})
+	if _, ok := tt.Find("Turn off"); !ok {
+		t.Fatalf("no Turn off once on: %q", tt.Texts())
+	}
+}
+
 // TestAwayNotOnTailnet: a phone whose Tailscale is off, maybe for another
 // VPN, or on another tailnet says which in Settings › Phones, with Set up
 // Tailscale, which opens the Tailscale steps, where the phone's step says

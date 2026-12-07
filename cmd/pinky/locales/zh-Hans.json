@@ -1871,7 +1871,7 @@
   "tailnetHereStarting": "Tailscale 正在连接…",
   "tailnetHereStopped": "这台电脑上的 Tailscale 处于关闭状态。打开它并开启连接。",
   "tailnetNotListening": "{name} 还不接受 Pinky 的连接",
-  "tailnetNotListeningDetail": "先在这台电脑旁设置一次：插上数据线或连到同一个 Wi-Fi，然后在“设置 › 手机”里为它打开“离家时使用”。如果手机开着“无线调试”，也可以改为输入它在“IP 地址和端口”下显示的端口，这样连上后再打开“离家时使用”。",
+  "tailnetNotListeningDetail": "先在这台电脑旁设置一次：插上数据线或连到同一个 Wi-Fi，然后在“设置 › 手机”里为它打开“离家时使用”。如果手机开着“无线调试”，也可以改为输入它在“IP 地址和端口”下显示的端口，按这个端口连上后，再打开“离家时使用”。",
   "tailnetOpen": "打开 Tailscale",
   "tailnetPhoneConnected": "已连接",
   "tailnetPhoneNone": "正在等待你的 tailnet 里出现 Android 手机…",

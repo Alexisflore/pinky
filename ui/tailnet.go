@@ -396,7 +396,10 @@ func (a *app) awayRow(c *mg.Context, d gateway.DeviceView) {
 	switch {
 	case s.awayBusy[id]:
 		desc, note = locales.AwayBusy(), ""
-	case aw.On && (aw.Listening || d.Info.Via == driver.ViaTailscale):
+	case aw.On && aw.Listening:
+		// Not any connection through Tailscale: one at the port Wireless
+		// debugging shows says nothing of adb listening at 5555, which
+		// stops when the phone restarts.
 		desc = onDesc
 		action = func() {
 			if button(c, locales.AwayTurnOff(), btnOpt{small: true}).Clicked() {
