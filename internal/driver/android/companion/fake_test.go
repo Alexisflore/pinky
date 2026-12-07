@@ -57,6 +57,9 @@ type fakePhone struct {
 	// claim answers claim; nil gives the claim. An error with code
 	// fakeHangUp closes the connection instead of answering.
 	claim func(req map[string]any) (any, *Error)
+	// overlay answers overlay_display and launch; nil answers ok with
+	// nothing.
+	overlay func(req map[string]any) (any, *Error)
 }
 
 // fakeHangUp, as the code of an answer's error, makes the fake phone close
@@ -194,6 +197,14 @@ func (p *fakePhone) answer(req map[string]any) (any, *Error) {
 		return map[string]any{"took_ms": 12}, nil
 	case "events":
 		return map[string]any{"kinds": req["kinds"]}, nil
+	case "overlay_display", "launch":
+		p.mu.Lock()
+		overlay := p.overlay
+		p.mu.Unlock()
+		if overlay != nil {
+			return overlay(req)
+		}
+		return map[string]any{}, nil
 	case "claim":
 		p.mu.Lock()
 		claim := p.claim

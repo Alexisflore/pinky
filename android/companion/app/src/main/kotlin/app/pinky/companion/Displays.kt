@@ -61,7 +61,7 @@ class Displays(private val service: PinkyAccessibilityService) {
                 throw RequestError(
                     "unsupported",
                     "display $display is not open to accessibility services " +
-                        "(Android leaves out private virtual displays and overlay displays)",
+                        "(Android leaves out private virtual displays, and overlay displays without own_content_only)",
                 )
             }
             Thread.sleep(TRACK_POLL_MS)
