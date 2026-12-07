@@ -2888,11 +2888,19 @@ const (
 )
 
 // hasUnplaced reports whether s lists an element without a position, OCR's
-// lines aside, and AssistiveTouch's open menu, which the iOS driver lists
-// without one on purpose (reach.go).
+// lines aside, and those listed without one whatever the read: what Pinky
+// hid of a blocked app and could not place (hidden.go: its card in recent
+// apps, its banner), whose line says what it is; an iPhone's banner whose
+// frames are another process's (screen.NotificationID); and
+// AssistiveTouch's open menu, which the iOS driver lists without one on
+// purpose (reach.go). Reading the screen again places none of them, and
+// the note's reasons are not theirs.
 func hasUnplaced(s *screen.Screen) bool {
 	for _, e := range s.Elements {
-		if e.Source != screen.SourceOCR && e.Bounds.Empty() && e.Path != assistiveTouchPath {
+		if e.Source == screen.SourceOCR || !e.Bounds.Empty() || e.Hidden || e.Path == assistiveTouchPath {
+			continue
+		}
+		if _, banner := screen.NotificationApp(e.ID); !banner {
 			return true
 		}
 	}

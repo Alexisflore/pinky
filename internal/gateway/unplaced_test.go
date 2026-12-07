@@ -172,6 +172,41 @@ func TestUnplacedElementsLeaveOut(t *testing.T) {
 	}
 }
 
+// Nor does what Pinky hid of a blocked app without a place, its card in
+// recent apps or its banner, whose line says what it is, nor another app's
+// banner whose frames are another process's: reading the screen again
+// places none of them. An element without a position besides them still
+// brings the note.
+func TestUnplacedElementsLeaveOutHidden(t *testing.T) {
+	ctx := context.Background()
+	g, dev := placeGateway(t)
+	s, _ := connect(t, g, "Read the screen")
+	// Wallet is blocked by default; its name in the app switcher is too
+	// small to be its card.
+	dev.SetOverlay([]screen.Element{
+		{Role: screen.RoleText, Label: "Wallet", Path: "com.apple.springboard/AppSwitcher", Source: screen.SourceTree,
+			Bounds: screen.Rect{X: 200, Y: 300, W: 300, H: 50}},
+		{Role: screen.RoleButton, Label: "Wallet, Apple Card, $12.00 at Café Lumen", ID: screen.NotificationID("com.apple.Passbook"),
+			Path: "com.apple.springboard", Source: screen.SourceTree},
+		{Role: screen.RoleButton, Label: "Messages, Anna, Lunch?", ID: screen.NotificationID("com.apple.MobileSMS"),
+			Path: "com.apple.springboard", Source: screen.SourceTree},
+		{Role: screen.RoleText, Label: "Lens", Source: screen.SourceOCR},
+	})
+	res := s.Observe(ctx, ObserveRequest{})
+	mustStatus(t, res, StatusSettled)
+	text := res.Screen.Render()
+	if !strings.Contains(text, `other "`+hiddenCard+`"`+"\n") || !strings.Contains(text, `other "`+hiddenNotification+`"`+"\n") ||
+		!strings.Contains(text, `button "Messages, Anna, Lunch?"`+"\n") || strings.Contains(text, "Café") || unplacedNotes(res) != 0 {
+		t.Fatalf("%q:\n%s", res.Message, text)
+	}
+	dev.unplace("Chatter")
+	res = s.Observe(ctx, ObserveRequest{})
+	mustStatus(t, res, StatusSettled)
+	if unplacedNotes(res) != 1 || !strings.Contains(res.Message, iphoneUnplaced) {
+		t.Fatalf("with a button without a position: %q:\n%s", res.Message, res.Screen.Render())
+	}
+}
+
 // The note names an iPad as one, and another phone without speaking of
 // iOS's accessibility service.
 func TestUnplacedNoteNamesTheDevice(t *testing.T) {
