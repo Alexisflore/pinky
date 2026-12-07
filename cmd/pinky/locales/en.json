@@ -2490,7 +2490,7 @@
   },
   "checkBadKey": "The service didn't accept the API key. Check that it is a key of this service.",
   "@checkBadKey": {
-    "description": "A check of the model: the service refused the key (HTTP 401 or 403)."
+    "description": "A check of the model: the service refused the key (HTTP 401)."
   },
   "checkBusy": "The service is busy or limited the request. Try again in a moment.",
   "@checkBusy": {
@@ -2662,7 +2662,11 @@
   "@checkDiskImageTitle": {
     "description": "Checkup, an iPhone's item: the title of the item about Apple's developer disk image, the add-on that gives the iPhone its developer services."
   },
-  "checkHelperExpired": "Pinky on {phone} stopped working on {when, date, ::MMMMEEEEdjmm}: its signature ran out. Install it again with pinkyctl helper install on a Mac with Xcode; signed with a free Apple ID, it lasts 7 days.",
+  "checkForbidden": "The service refused the request. Check that this key may use this model, and that the service takes requests from your region and network: some services don't serve every country.",
+  "@checkForbidden": {
+    "description": "A check of the model: the service answered HTTP 403, refusing the request: the key may not be allowed to use the model, or the service may not take requests from the person's country, region or network (some services don't serve every country, or refuse some networks' addresses); settingsAskCheckDetail follows with its words."
+  },
+  "checkHelperExpired":"Pinky on {phone} stopped working on {when, date, ::MMMMEEEEdjmm}: its signature ran out. Install it again with pinkyctl helper install on a Mac with Xcode; signed with a free Apple ID, it lasts 7 days.",
   "@checkHelperExpired": {
     "description": "Checkup and the Phone screen, Pinky on the iPhone (WebDriverAgent): the signature (provisioning profile) made with the person's Apple ID ran out, so the iPhone no longer starts Pinky on the iPhone; pinkyctl helper install is a command that stays as it is; the button below opens how to install it. phone is the iPhone's name; when is when it ran out, with the time.",
     "placeholders": {

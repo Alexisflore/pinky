@@ -2,6 +2,11 @@
 
 What changed for people in each release of Pinky, newest first. A version is the release's date in Asia/Shanghai and that day's count: 2026.1107.2 is the second release of 7 November 2026. Notes wait under "Unreleased" until the next release takes them; see [docs/RELEASING.md](docs/RELEASING.md).
 
+## Unreleased
+
+- Checking a model no longer blames the API key when the service refuses the request with HTTP 403, as some services do for countries they don't serve. Pinky now asks you to check that the key may use that model, and that the service takes requests from your region and network.
+- When a firewall in front of a model's service answers in its place with a web page, such as Cloudflare's "Access denied", a check and a task that ends in an error now show the page's title instead of the start of its markup.
+
 ## 2026.1207.5 (2026-12-07)
 
 - Pinky now uses MyGo 0.11.1, the framework its window is built with, and gets some of its improvements: a triple click selects a whole paragraph, not just one line of it, in text boxes that take several lines, and a drop-down list no longer runs past the window's edge. On Windows, a finger scrolls on a touchscreen, and the installer puts Pinky in a folder of its own when the folder you choose already holds other files. Thanks @pseudoyu.

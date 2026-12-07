@@ -396,6 +396,7 @@
   "checkDiskImageNoCopy": "已挂载，但这台电脑上没有映像，映像没了的话 Pinky 无法重新挂载（iOS 27 以下的 iPhone 重启后会丢掉它）。",
   "checkDiskImagePass": "已挂载。如果映像没了（iOS 27 以下的 iPhone 重启后会丢掉它），Pinky 会自动重新挂载。",
   "checkDiskImageTitle": "开发者磁盘映像",
+  "checkForbidden": "服务拒绝了这个请求。请检查这个密钥能否使用这个模型，以及服务是否接受来自你所在地区和网络的请求：有些服务并不对所有国家和地区开放。",
   "checkHelperExpired": "{phone} 上的 Pinky 已在 {when, date, ::MMMMEEEEdjmm} 停止工作：它的签名到期了。请在装有 Xcode 的 Mac 上运行 pinkyctl helper install 重新安装；用免费 Apple ID 签名的话，可以用 7 天。",
   "checkHelperExpiredHere": "{phone} 上的 Pinky 已在 {when, date, ::MMMMEEEEdjmm} 停止工作：它的签名到期了。请重新安装；用免费 Apple ID 签名的话，可以用 7 天。",
   "checkHelperHow": "安装方法",

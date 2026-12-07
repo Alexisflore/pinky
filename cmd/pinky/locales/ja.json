@@ -396,6 +396,7 @@
   "checkDiskImageNoCopy": "マウント済みですが、このパソコンにイメージがなく、消えた場合に再マウントできません（iOS 27 未満は再起動で消えます）。",
   "checkDiskImagePass": "マウント済みです。イメージが消えた場合（iOS 27 未満は再起動で消えます）、Pinky が自動で再マウントを行います。",
   "checkDiskImageTitle": "デベロッパディスクイメージ",
+  "checkForbidden": "サービスがリクエストを拒否しました。このキーでこのモデルを使えるか、サービスがお住まいの地域やネットワークからのリクエストを受け付けているかを確認してください。国や地域によっては使えないサービスもあります。",
   "checkHelperExpired": "{phone} の Pinky は {when, date, ::MMMMEEEEdjmm} に動作を止めました：署名の期限が切れています。Xcode のある Mac で pinkyctl helper install を実行し、再インストールしてください。無料の Apple ID で署名した場合、7日間使えます。",
   "checkHelperExpiredHere": "{phone} の Pinky は {when, date, ::MMMMEEEEdjmm} に動作を止めました：署名の期限が切れています。再インストールしてください。無料の Apple ID で署名した場合、7日間使えます。",
   "checkHelperHow": "インストール方法",

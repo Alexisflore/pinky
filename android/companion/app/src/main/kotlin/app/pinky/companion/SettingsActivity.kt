@@ -472,6 +472,7 @@ class SettingsActivity : Activity() {
                 "no_model" -> R.string.phone_check_no_model
                 "no_key" -> R.string.phone_check_no_key
                 "bad_key" -> R.string.phone_check_bad_key
+                "forbidden" -> R.string.phone_check_forbidden
                 "no_credit" -> R.string.phone_check_no_credit
                 "not_found" -> R.string.phone_check_not_found
                 "busy" -> R.string.phone_check_busy

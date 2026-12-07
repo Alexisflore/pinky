@@ -447,6 +447,14 @@ func TestCheckText(t *testing.T) {
 		{pilot.CheckResult{Problem: pilot.CheckToolsAPI, Status: 400, Detail: said},
 			"The service lets this model use tools only through OpenAI's Responses API, or with its reasoning turned off, and this address has no Responses API. Choose another model, or an address that offers the Responses API.",
 			"HTTP 400 · " + said},
+		// A refused request is not a refused key: the same key may work
+		// from another region, or for another model.
+		{pilot.CheckResult{Problem: pilot.CheckForbidden, Status: 403, Detail: "Access denied | api.example.com used Cloudflare to restrict access"},
+			"The service refused the request. Check that this key may use this model, and that the service takes requests from your region and network: some services don't serve every country.",
+			"HTTP 403 · Access denied | api.example.com used Cloudflare to restrict access"},
+		{pilot.CheckResult{Problem: pilot.CheckBadKey, Status: 401, Detail: "Invalid API key"},
+			"The service didn't accept the API key. Check that it is a key of this service.",
+			"HTTP 401 · Invalid API key"},
 	} {
 		if got := checkText(c.r); got != c.text {
 			t.Errorf("%+v: %q", c.r, got)

@@ -164,6 +164,7 @@
     <string name="phone_check_no_model">请先选择模型。</string>
     <string name="phone_check_no_key">请先添加 API 密钥。</string>
     <string name="phone_check_bad_key">服务没有接受这个 API 密钥。请确认它是这个服务的密钥。</string>
+    <string name="phone_check_forbidden">服务拒绝了这个请求。请检查这个密钥能否使用这个模型，以及服务是否接受来自你所在地区和网络的请求：有些服务并不对所有国家和地区开放。</string>
     <string name="phone_check_no_credit">服务表示账户余额不足。请在服务的网站上充值。</string>
     <string name="phone_check_not_found">服务找不到这个模型或地址。请检查模型名称和 API 地址。</string>
     <string name="phone_check_busy">服务繁忙或限制了请求。请稍后再试。</string>

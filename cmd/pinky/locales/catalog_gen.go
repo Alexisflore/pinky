@@ -6894,13 +6894,13 @@ func (msgs Messages) CheckBadAnswer() string {
 // CheckBadKey says "The service didn't accept the API key. Check that it is a key of this service."
 // in the language the app shows.
 //
-// A check of the model: the service refused the key (HTTP 401 or 403).
+// A check of the model: the service refused the key (HTTP 401).
 func CheckBadKey() string { return In(i18n.Locale()).CheckBadKey() }
 
 // CheckBadKey says "The service didn't accept the API key. Check that it is a key of this service."
 // in the language of msgs.
 //
-// A check of the model: the service refused the key (HTTP 401 or 403).
+// A check of the model: the service refused the key (HTTP 401).
 func (msgs Messages) CheckBadKey() string {
 	return Catalog.Format(msgs.locale, "checkBadKey", nil)
 }
@@ -7599,6 +7599,28 @@ func CheckDiskImageTitle() string { return In(i18n.Locale()).CheckDiskImageTitle
 // disk image, the add-on that gives the iPhone its developer services.
 func (msgs Messages) CheckDiskImageTitle() string {
 	return Catalog.Format(msgs.locale, "checkDiskImageTitle", nil)
+}
+
+// CheckForbidden says "The service refused the request. Check that this key may use this model, and that the service takes requests from you…"
+// in the language the app shows.
+//
+// A check of the model: the service answered HTTP 403, refusing the
+// request: the key may not be allowed to use the model, or the service may
+// not take requests from the person's country, region or network (some
+// services don't serve every country, or refuse some networks' addresses);
+// settingsAskCheckDetail follows with its words.
+func CheckForbidden() string { return In(i18n.Locale()).CheckForbidden() }
+
+// CheckForbidden says "The service refused the request. Check that this key may use this model, and that the service takes requests from you…"
+// in the language of msgs.
+//
+// A check of the model: the service answered HTTP 403, refusing the
+// request: the key may not be allowed to use the model, or the service may
+// not take requests from the person's country, region or network (some
+// services don't serve every country, or refuse some networks' addresses);
+// settingsAskCheckDetail follows with its words.
+func (msgs Messages) CheckForbidden() string {
+	return Catalog.Format(msgs.locale, "checkForbidden", nil)
 }
 
 // CheckHelperExpired says "Pinky on {phone} stopped working on {when, date, ::MMMMEEEEdjmm}: its signature ran out. Install it again with pinkyc…"

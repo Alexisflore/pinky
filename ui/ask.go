@@ -1089,6 +1089,8 @@ func checkText(r pilot.CheckResult) string {
 		return locales.CheckNoKey()
 	case pilot.CheckBadKey:
 		return locales.CheckBadKey()
+	case pilot.CheckForbidden:
+		return locales.CheckForbidden()
 	case pilot.CheckNoCredit:
 		return locales.CheckNoCredit()
 	case pilot.CheckNotFound:

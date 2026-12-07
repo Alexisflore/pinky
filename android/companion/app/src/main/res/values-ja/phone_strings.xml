@@ -165,6 +165,7 @@
     <string name="phone_check_no_model">先にモデルを選んでください。</string>
     <string name="phone_check_no_key">先に API キーを追加してください。</string>
     <string name="phone_check_bad_key">サービスが API キーを受け付けませんでした。このサービスのキーか確認してください。</string>
+    <string name="phone_check_forbidden">サービスがリクエストを拒否しました。このキーでこのモデルを使えるか、サービスがお住まいの地域やネットワークからのリクエストを受け付けているかを確認してください。国や地域によっては使えないサービスもあります。</string>
     <string name="phone_check_no_credit">アカウントの残高がないとサービスが返しました。サービスのサイトでチャージしてください。</string>
     <string name="phone_check_not_found">サービスがこのモデルかアドレスを見つけられません。モデル名と API アドレスを確認してください。</string>
     <string name="phone_check_busy">サービスが混み合っているか、リクエストを制限しました。少し待ってからもう一度お試しください。</string>
