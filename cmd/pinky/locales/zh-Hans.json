@@ -267,7 +267,7 @@
   "awayOnDesc": "已开启。{name} 不在这台电脑的网络里时，Pinky 通过 Tailscale 经 {addr} 连接它。",
   "awayOneVPN": "Android 同一时间只能开一个 VPN：开着别的 VPN 或代理应用时，Tailscale 就会关闭。先关掉那个，再打开 Tailscale。",
   "awayOtherTailnet": "{name} 上的 Tailscale 登录的 tailnet 和这台电脑的不同。请在两边登录同一个账号。",
-  "awayStoppedDesc": "{name} 的 adb 已停止在网络上监听，手机重启后就会这样。出门前请再打开一次。",
+  "awayStoppedDesc": "{name} 的 adb 已停止在网络上监听，手机重启后就会这样。请再打开一次，这样不论手机在哪里，Pinky 都能通过 Tailscale 连接它。",
   "awayTitle": "离家时使用",
   "awayTurnOff": "关闭",
   "awayTurnOn": "打开…",

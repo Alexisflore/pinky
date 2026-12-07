@@ -267,7 +267,7 @@
   "awayOnDesc": "オン。{name} がこのパソコンのネットワーク外にあるときは、Pinky が Tailscale 経由で {addr} に接続します。",
   "awayOneVPN": "Android で同時に使える VPN は 1 つだけです。別の VPN アプリやプロキシアプリがオンのあいだは、Tailscale はオフになります。そちらをオフにしてから、Tailscale をオンにしてください。",
   "awayOtherTailnet": "{name} の Tailscale は、このパソコンとは別の tailnet にログインしています。両方で同じアカウントにログインしてください。",
-  "awayStoppedDesc": "{name} の adb がネットワークでの待ち受けを停止しました。スマホを再起動するとこうなります。出かける前にもう一度オンにしてください。",
+  "awayStoppedDesc": "{name} の adb がネットワークでの待ち受けを停止しました。スマホを再起動するとこうなります。スマホがどこにあっても Pinky が Tailscale 経由で接続できるよう、もう一度オンにしてください。",
   "awayTitle": "外出先で使う",
   "awayTurnOff": "オフにする",
   "awayTurnOn": "オンにする…",

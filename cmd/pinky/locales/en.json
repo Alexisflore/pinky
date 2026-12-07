@@ -1940,9 +1940,9 @@
       }
     }
   },
-  "awayStoppedDesc": "{name}'s adb stopped listening on the network, as it does when the phone restarts. Turn it on again before you leave.",
+  "awayStoppedDesc": "{name}'s adb stopped listening on the network, as it does when the phone restarts. Turn it on again so Pinky can reach the phone through Tailscale wherever it is.",
   "@awayStoppedDesc": {
-    "description": "Under awayTitle while it is on but the phone's adb no longer listens.",
+    "description": "Under awayTitle while it is on but the phone's adb no longer listens, as after a restart. The phone is then connected by cable, on the same Wi-Fi, or through Tailscale at the port its Wireless debugging shows, maybe far from home: the text fits both at home and away.",
     "placeholders": {
       "name": {
         "type": "String",

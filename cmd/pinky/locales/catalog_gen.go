@@ -5463,16 +5463,22 @@ func (msgs Messages) AwayOtherTailnet(name string) string {
 	return Catalog.Format(msgs.locale, "awayOtherTailnet", map[string]any{"name": name})
 }
 
-// AwayStoppedDesc says "{name}'s adb stopped listening on the network, as it does when the phone restarts. Turn it on again before you leave."
+// AwayStoppedDesc says "{name}'s adb stopped listening on the network, as it does when the phone restarts. Turn it on again so Pinky can reac…"
 // in the language the app shows.
 //
-// Under awayTitle while it is on but the phone's adb no longer listens.
+// Under awayTitle while it is on but the phone's adb no longer listens, as
+// after a restart. The phone is then connected by cable, on the same Wi-Fi,
+// or through Tailscale at the port its Wireless debugging shows, maybe far
+// from home: the text fits both at home and away.
 func AwayStoppedDesc(name string) string { return In(i18n.Locale()).AwayStoppedDesc(name) }
 
-// AwayStoppedDesc says "{name}'s adb stopped listening on the network, as it does when the phone restarts. Turn it on again before you leave."
+// AwayStoppedDesc says "{name}'s adb stopped listening on the network, as it does when the phone restarts. Turn it on again so Pinky can reac…"
 // in the language of msgs.
 //
-// Under awayTitle while it is on but the phone's adb no longer listens.
+// Under awayTitle while it is on but the phone's adb no longer listens, as
+// after a restart. The phone is then connected by cable, on the same Wi-Fi,
+// or through Tailscale at the port its Wireless debugging shows, maybe far
+// from home: the text fits both at home and away.
 func (msgs Messages) AwayStoppedDesc(name string) string {
 	return Catalog.Format(msgs.locale, "awayStoppedDesc", map[string]any{"name": name})
 }

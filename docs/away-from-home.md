@@ -40,7 +40,7 @@ Before it turns on, Pinky checks over the cable or Wi-Fi that the address is in 
 ## What it opens, and how to turn it off
 
 - **adb on the network.** After `adb tcpip`, the phone's adb accepts connections on port 5555 on every network the phone joins, not only through Tailscale: home Wi-Fi, a café's Wi-Fi, mobile data, IPv4 and IPv6. It lets in only the computers the phone already trusts (the ones you tapped **Allow** for); any other computer makes the phone ask, and you tap **Cancel**. The connection itself is not encrypted, except through Tailscale, which encrypts everything between your devices.
-- **How long.** Until the phone restarts. After a restart Pinky can no longer reach the phone from afar, and Settings › Phones says so once the phone is near the computer again, with **Turn on again**.
+- **How long.** Until the phone restarts. After a restart Pinky can no longer reach the phone from afar, and Settings › Phones says so, with **Turn on again**, once this computer reaches the phone another way: by cable, on the same Wi-Fi, or through Tailscale at the port its Wireless debugging shows.
 - **Turning it off.** **Turn off** in Settings › Phones (it runs `adb usb` on the phone, which stops the listening, and forgets the phone's address); or restart the phone; or turn off USB debugging. While the phone is away, turning it off cuts Pinky off until the phone is back.
 - **Removing a phone** from Pinky turns this off too, as **Turn off** does when Pinky can reach the phone, and drops its connection through Tailscale.
 - **Tailscale itself.** Pinky reads Tailscale's status (`tailscale status --json`) and nothing else: it has no Tailscale credentials of its own and never changes Tailscale's settings.
