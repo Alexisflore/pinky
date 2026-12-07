@@ -1445,7 +1445,7 @@ const (
 	AwayNoTailscaleHere  = "tailscale_here"  // Tailscale does not run on this computer
 	AwayNoTailscaleThere = "tailscale_phone" // Tailscale is not connected on the phone, as when another VPN is on
 	AwayOtherTailnet     = "tailscale_other" // the phone's Tailscale is on another tailnet than this computer's
-	AwayNotConnected     = "not_connected"   // the phone is not connected to set it up (cable or Wi-Fi)
+	AwayNotConnected     = "not_connected"   // the phone is not connected to set it up (cable, Wi-Fi, or Tailscale at the port Wireless debugging shows)
 )
 
 // ErrNotListening is wrapped when a phone does not take connections at
