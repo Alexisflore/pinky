@@ -2,7 +2,7 @@
 
 What changed for people in each release of Pinky, newest first. A version is the release's date in Asia/Shanghai and that day's count: 2026.1107.2 is the second release of 7 November 2026. Notes wait under "Unreleased" until the next release takes them; see [docs/RELEASING.md](docs/RELEASING.md).
 
-## Unreleased
+## 2026.1207.4 (2026-12-07)
 
 - When a phone answers slowly, an agent's `phone_observe` with a screenshot now answers within the call's 45 s and says there was no time for the screenshot and how to get one, instead of ending in an unclear error. `phone_connect` now answers within that time too when the phone isn't back yet, instead of waiting up to about a minute. Thanks @fyihang for reporting it.
 - On an iPhone or iPad whose accessibility service doesn't answer, agents are now told why some elements on the screen come without a position, and how to tap them.
