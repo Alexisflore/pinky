@@ -51,6 +51,44 @@ func (g *Gateway) shotOf(ctx context.Context, d *device, dev driver.Device, back
 	return nil, err
 }
 
+// shotBefore is shotOf for a caller that goes on by end, within its call's
+// budget: the driver's call gets end as its deadline, and a picture that
+// comes later is dropped, for drivers that do not heed it everywhere (an
+// iPhone's screenshot waits its turn with the reads for the phone's
+// services, and dials one with a bound of its own). It takes none when
+// less than minShotTime is left before end. Either way it returns
+// errShotTooSlow.
+func (g *Gateway) shotBefore(ctx context.Context, d *device, dev driver.Device, background bool, end time.Time) (image.Image, error) {
+	if time.Until(end) < minShotTime {
+		return nil, errShotTooSlow
+	}
+	sctx, cancel := context.WithDeadline(ctx, end)
+	defer cancel()
+	done := make(chan shotResult, 1)
+	go func() {
+		img, err := g.shotOf(sctx, d, dev, background)
+		done <- shotResult{img, err}
+	}()
+	var r shotResult
+	select {
+	case r = <-done:
+	case <-sctx.Done():
+		select {
+		case r = <-done: // it came as the time ran out
+		default:
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			return nil, errShotTooSlow
+		}
+	}
+	if r.err != nil && ctx.Err() == nil && sctx.Err() != nil {
+		// Cut off at end; the driver says so in its own words.
+		return nil, fmt.Errorf("%w (%v)", errShotTooSlow, r.err)
+	}
+	return r.img, r.err
+}
+
 // frameShot decodes a picture of the screen as it is from its video: it
 // joins the screen's shared stream, or opens it, and returns shotFrom's
 // picture.

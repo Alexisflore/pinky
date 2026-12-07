@@ -21,7 +21,7 @@ When another of your tools does a step directly, such as the app's own MCP serve
 screen 1080x2400 · app: Dinely (com.dinely.app) · portrait · keyboard hidden · focus [14]
 toast: "Added to cart"
 [3]  button "Back" @40,88
-[12] list "Cart" scrollable
+[12] list "Cart" @540,1200 scrollable
 [14] input "Note for the restaurant" @180,640 focused
 [15] button "Place order · $12.80" @360,800
 ocr "Delivery in 25–35 min" @200,300
@@ -29,6 +29,7 @@ ocr "Delivery in 25–35 min" @200,300
 
 - One element per line: `[ref] role "label" @x,y state`. Act on refs: `phone_tap { ref: 15 }`. A ref stays valid while its element keeps its label and place, across screens.
 - Use `x,y` only for things without a ref, such as `ocr` lines (text read from pixels). Coordinates are screenshot pixels; the first line gives the size.
+- An element without `@x,y` has no position in this read, and the result says why once. On an iPhone or iPad whose accessibility service did not answer, Pinky reads the screen another way, which places elements only by their text on the screen, so icons and elements scrolled out of view come without one. To act on such an element, `phone_observe` again, or tap by `x,y` from `phone_observe { screenshot: true }`.
 - On Android, `ocr` lines appear by themselves where the element list is empty or sparse over a web page, game or map (mini-programs and other pages inside super-apps, for example). When text you expect is missing elsewhere (in an image, a chart), `phone_observe { ocr: true }` reads all of it. `no_ocr` marks such an area on a computer that cannot read text from pixels: `phone_observe { screenshot: true }` shows it.
 - After an action you get only the changes: `+` added, `-` removed, `~` changed. A new app, or a big change, sends the whole screen. `no change` means the screen looks the same.
 - Toasts, notifications and dialogs since your last result are listed above the elements.

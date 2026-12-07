@@ -281,8 +281,11 @@ func restartedNote(name string, lost bool) string {
 // recoverLost restarts the device service for the lease's phone when the
 // service lost it (restartLost), or finds a restart that may still bring
 // it back, and then waits for the phone to come back, until lostBackWait
-// after the restart, so the agent's call goes on with it.
-func (g *Gateway) recoverLost(ctx context.Context, l *lease) {
+// after the restart, or until until when that is earlier (zero: no such
+// end), so the agent's call goes on with it. The restart itself runs with
+// ctx, whatever until says: one cut short would still count for
+// quietRestartEvery.
+func (g *Gateway) recoverLost(ctx context.Context, l *lease, until time.Time) {
 	g.mu.Lock()
 	d := l.dev
 	lost := lostLocked(d) && !l.ended
@@ -301,6 +304,9 @@ func (g *Gateway) recoverLost(ctx context.Context, l *lease) {
 	// Until the restart counts as one that did not bring the phone back
 	// (restartInVainLocked).
 	deadline := d.serviceRestarted.Add(lostBackWait)
+	if !until.IsZero() && until.Before(deadline) {
+		deadline = until
+	}
 	for !d.online && !l.ended && !(waitingLocked(d) && !lostLocked(d)) {
 		left := time.Until(deadline)
 		if left <= 0 {
