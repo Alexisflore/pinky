@@ -157,3 +157,14 @@ func (a *API) Unplug(deviceID string) {
 	a.mu.Unlock()
 	a.emit(gateway.Event{Kind: gateway.EventDevices, DeviceID: deviceID})
 }
+
+// Reconnect brings a phone Unplug took offline back online, as when Pinky
+// reaches it again the way it was connected.
+func (a *API) Reconnect(deviceID string) {
+	a.mu.Lock()
+	if d := a.device(deviceID); d != nil {
+		d.info.State = driver.StateOnline
+	}
+	a.mu.Unlock()
+	a.emit(gateway.Event{Kind: gateway.EventDevices, DeviceID: deviceID})
+}

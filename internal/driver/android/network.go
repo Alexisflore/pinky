@@ -370,7 +370,9 @@ func (p *Provider) listenPort(ctx context.Context, serial string) int {
 type netConns struct {
 	usb   string // by cable
 	local string // over Wi-Fi on the computer's network: Wireless debugging, or adb tcpip at its address
-	tail  string // through Tailscale
+	// tail is through Tailscale: at AwayPort, or at the port Wireless
+	// debugging shows (ConnectTailnet) when it has none at AwayPort.
+	tail string
 }
 
 // any returns a connection to run a command over: the cable first.
@@ -396,7 +398,12 @@ func (p *Provider) conns(ctx context.Context, entries []adb.DeviceEntry, id stri
 		}
 		switch {
 		case viaTailnet(e.Serial):
-			c.tail = e.Serial
+			// The connection at AwayPort before Wireless debugging's: a
+			// phone set up over that one has both for a while, and only
+			// the one at AwayPort stays when the phone leaves Wi-Fi.
+			if c.tail == "" || serialPort(e.Serial) == AwayPort && serialPort(c.tail) != AwayPort {
+				c.tail = e.Serial
+			}
 		case !e.Wireless():
 			c.usb = e.Serial
 		case c.local == "" || isAddr(e.Serial):
@@ -542,6 +549,17 @@ func serialHost(serial string) string {
 		return ""
 	}
 	return h
+}
+
+// serialPort is the port of a connection made by address, 0 for any
+// other.
+func serialPort(serial string) int {
+	_, ps, err := net.SplitHostPort(serial)
+	if err != nil {
+		return 0
+	}
+	n, _ := strconv.Atoi(ps)
+	return n
 }
 
 // viaTailnet reports whether a connection goes through Tailscale: it was
