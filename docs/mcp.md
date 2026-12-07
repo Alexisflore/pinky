@@ -88,6 +88,16 @@ A JSON config:
 - Screenshots, task reports and the recordings the person allows that Pinky saves for a remote agent (`phone_observe { save }`, `phone_release { export }`) stay on this computer too: the agent gets a one-time link for each, `http://<address>/download/<token>`, which it fetches without the agent token ([below](#saving-screenshots-and-reports)).
 - Each MCP session over HTTP is one Pinky session, with the same first-connection approval and scopes as over stdio. The agent's name gets " (remote)" after it ("Claude Code (remote)"), so a remote agent is asked about on its own first connection and never gets the scope the person gave the agent of that name on this computer. A newer session of the same remote agent continues the phone its older sessions left ([below](#what-http-clients-may-do)). Turning Remote agents off ends every session at once, with its leases and open approvals.
 
+#### An agent on the phone itself (Termux)
+
+Pinky for Android serves the same endpoint on the phone, for an agent that runs there, such as Claude Code in Termux. Turn on **Settings › Agents on this phone › Let agents connect** in Pinky on the phone, tap **Copy command for Claude Code**, and paste it in Termux:
+
+```sh
+claude mcp add --transport http pinky http://127.0.0.1:7465/mcp --header "Authorization: Bearer <token>"
+```
+
+It listens on the phone's loopback address only. The agent's first connection waits for you on Pinky's card, and the pill's Stop stops its task. [standalone-phone.md](notes/standalone-phone.md#agents-on-this-phone) has the details.
+
 #### Grok Bot over Tailscale
 
 Agents on your tailnet reach Pinky through Tailscale on this computer, while Pinky itself listens on this computer only. [Grok Bot](https://docs.x.ai/grok-bot/overview) is one: its Tailscale plugin joins your tailnet as a device of yours and reaches the MCP servers there ([Tailscale's announcement](https://tailscale.com/blog/oauth-apps-ga)).

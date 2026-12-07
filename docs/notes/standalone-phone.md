@@ -657,6 +657,23 @@ Turning Pinky off only stops the agent, so it is not the danger. The danger is t
    - Pinky on a computer can unlock with a saved PIN after Touch ID (DESIGN.md, "Unlock from the computer"). On the phone the person is holding it, so that feature has no place there and Pinky should not store the passcode at all.
 8. **Watching is easier.** The person sees the same screen the agent drives. Android can draw a frame around the screen while the agent acts: an accessibility overlay sits above the notification shade and the lock screen, needs no overlay permission, and stays out of the agent's window screenshots (`takeScreenshotOfWindow`, Android 14). iOS has the Live Activity. What is lost is the second screen: the person cannot keep using the phone for something else while the agent works, unless Android's hidden second screen is available (the shell tier).
 
+## Agents on this phone
+
+Pinky's own agent (Ask Pinky) needs a model API key. An agent that runs on the phone itself, such as Claude Code in Termux with the person's own subscription, can drive the phone through Pinky instead: the core serves its MCP tools over Streamable HTTP, the same endpoint as desktop Pinky's Remote agents ([mcp.md](../mcp.md#over-http)), on the phone's loopback address (`internal/standalone/agents.go`, Android only).
+
+- **Off by default.** Settings › Agents on this phone › Let agents connect asks the person first, then listens on `127.0.0.1:7465`. Off ends every session at once, with its task and approvals. The choice and the token are kept in `agents.json` (0600) in the app's private storage.
+- **A token.** Every request needs it as a bearer token; Copy command for Claude Code puts the whole `claude mcp add` line on the clipboard, marked sensitive. New token ends the sessions that used the old one. Other apps on the phone can reach the port too, as any app can reach loopback, but get `401` without the token.
+- **The gateway's rules, as for any agent.** Each agent's first connection waits for the person's yes on Pinky's card (the approval names no phone, so the phone's state lists it), and its steps meet the same rules, approvals and blocked apps as Pinky's own agent. The pill says which agent works ("Claude Code is using the phone") and its Stop stops the task; the agent's later sessions then wait 10 minutes, as over HTTP on a computer.
+- **One driver at a time.** While Pinky on a computer holds the phone (claim), requests get `503`. The endpoint does not claim the phone itself: a computer that takes the phone while an agent on it works makes that agent's next call fail rather than stopping a call already running.
+
+From Termux, once Let agents connect is on:
+
+```sh
+claude mcp add --transport http pinky http://127.0.0.1:7465/mcp --header "Authorization: Bearer <token>"
+```
+
+Tested with the core's unit tests on a demo phone (`agents_test.go`: off by default, the token, the first-connection card, Stop, a new token, off, kept across a restart, `503` while a computer holds the phone). Not tried on a phone yet: Termux and Claude Code driving the real app, battery, and Android stopping the service in the background while Termux works.
+
 ## Recommended architecture
 
 ### Android: one app, the companion grown up
