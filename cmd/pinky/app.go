@@ -79,6 +79,10 @@ func runApp(args []string) error {
 	// crash file before the runtime wrote the panic to it.
 	defer func() { crashes.Exit(recover()) }()
 	c.Crashes = crashes
+	// In a packaged app, MyGo's App.Run sends crashes to its own crash.log
+	// (MyGo 0.11): take them back once MyGo is ready, whichever App.Run
+	// runs (ui.Run, or showStartError's), before anything of ui's.
+	mygo.App.WhenReady(crashes.Reclaim)
 	// Opened by the person, Pinky may be started by agents again
 	// (quitmark.go), even when another Pinky shows its window instead.
 	appStarted(dirs, *background, c.Fake, c.Log)

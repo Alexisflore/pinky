@@ -2,11 +2,14 @@ package telemetry
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"testing"
@@ -34,6 +37,17 @@ func runChild(mode, dir, process string) {
 	case "panic-deferred":
 		// As the app and the daemon end the capture.
 		defer func() { cr.Exit(recover()) }()
+		crashHere()
+	case "panic-elsewhere", "panic-reclaimed":
+		// Another crash output, as MyGo's App.Run sets in a packaged app;
+		// the app takes the crashes back once MyGo is ready.
+		if f, err := os.Create(filepath.Join(dir, "other.log")); err == nil {
+			_ = debug.SetCrashOutput(f, debug.CrashOptions{})
+			f.Close()
+		}
+		if mode == "panic-reclaimed" {
+			cr.Reclaim()
+		}
 		crashHere()
 	case "fatal":
 		// A fatal error the runtime cannot recover from, on one goroutine.
@@ -168,6 +182,49 @@ func TestExitWithoutAPanicStops(t *testing.T) {
 	cr.Exit(nil)
 	if entries, _ := os.ReadDir(filepath.Join(dir, "crashes")); len(entries) != 0 {
 		t.Fatalf("a clean exit left %v", entries)
+	}
+}
+
+// A crash output set after CaptureCrashes takes the crashes away from the
+// run's file, which then reads as an exit without quitting; Reclaim hands
+// the file back.
+func TestReclaimTakesTheCrashesBack(t *testing.T) {
+	for _, mode := range []string{"panic-elsewhere", "panic-reclaimed"} {
+		t.Run(mode, func(t *testing.T) {
+			dir := t.TempDir()
+			runChildTo(t, mode, dir, "app")
+			cr := capture(t, dir)
+			other, err := os.ReadFile(filepath.Join(dir, "other.log"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			found := cr.Found()
+			if mode == "panic-elsewhere" {
+				if len(found) != 0 || len(cr.Unclean()) != 1 || !bytes.Contains(other, []byte("boom")) {
+					t.Fatalf("found %d reports, unclean %v; the other output has %q", len(found), cr.Unclean(), other)
+				}
+				return
+			}
+			if len(found) != 1 || len(other) != 0 {
+				t.Fatalf("found %d reports, want 1; unclean %v; the other output has %q", len(found), cr.Unclean(), other)
+			}
+			if r := found[0]; !strings.HasPrefix(r.Reason, "panic: boom: cannot read ~") || !strings.Contains(r.Stack, "crashHere") {
+				t.Fatalf("reason %q, stack:\n%s", r.Reason, r.Stack)
+			}
+		})
+	}
+}
+
+// Reclaim does nothing after Stop, without a crash folder, or on nil.
+func TestReclaimAfterStop(t *testing.T) {
+	var log bytes.Buffer
+	cr := CaptureCrashes(CrashOptions{Dir: t.TempDir(), Process: "app", Log: slog.New(slog.NewTextHandler(&log, nil))})
+	cr.Stop()
+	cr.Reclaim()
+	CaptureCrashes(CrashOptions{}).Reclaim()
+	(*Crashes)(nil).Reclaim()
+	if log.Len() != 0 {
+		t.Fatalf("logged:\n%s", log.String())
 	}
 }
 
