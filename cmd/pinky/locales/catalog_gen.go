@@ -5253,16 +5253,22 @@ func (msgs Messages) AwayDialogTitle(name string) string {
 	return Catalog.Format(msgs.locale, "awayDialogTitle", map[string]any{"name": name})
 }
 
-// AwayDialogUntil says "It lasts until the phone restarts. Turn it off here any time; once it's off, you can turn it on again only while the …"
+// AwayDialogUntil says "It lasts until the phone restarts. Turn it off here any time; once it's off, you can turn it on again only while this…"
 // in the language the app shows.
 //
-// The dialog: how long it lasts and how to turn it off.
+// The dialog: how long it lasts and how to turn it off. Another way means
+// other than the connection through Tailscale at port 5555, which turning
+// it off ends; besides a cable and the same Wi-Fi, a connection through
+// Tailscale at the port Wireless debugging shows counts too.
 func AwayDialogUntil() string { return In(i18n.Locale()).AwayDialogUntil() }
 
-// AwayDialogUntil says "It lasts until the phone restarts. Turn it off here any time; once it's off, you can turn it on again only while the …"
+// AwayDialogUntil says "It lasts until the phone restarts. Turn it off here any time; once it's off, you can turn it on again only while this…"
 // in the language of msgs.
 //
-// The dialog: how long it lasts and how to turn it off.
+// The dialog: how long it lasts and how to turn it off. Another way means
+// other than the connection through Tailscale at port 5555, which turning
+// it off ends; besides a cable and the same Wi-Fi, a connection through
+// Tailscale at the port Wireless debugging shows counts too.
 func (msgs Messages) AwayDialogUntil() string {
 	return Catalog.Format(msgs.locale, "awayDialogUntil", nil)
 }
@@ -5371,16 +5377,26 @@ func (msgs Messages) AwayNoTailscalePhone(name string) string {
 	return Catalog.Format(msgs.locale, "awayNoTailscalePhone", map[string]any{"name": name})
 }
 
-// AwayNotConnected says "Connect {name} by cable or on this computer's Wi-Fi to set it up."
+// AwayNotConnected says "Connect {name} by cable or on this computer's Wi-Fi to set it up. While Tailscale runs on this computer, you can also…"
 // in the language the app shows.
 //
-// Under awayTitle when the phone is not connected.
+// Under awayTitle when the phone is not connected; also when turning it on
+// at an address entered by hand fails because the phone is not connected by
+// cable or Wi-Fi, while Tailscale does not run on this computer. Add phone
+// › Android is addPhoneLabel › Android, where addAndroidTailnet leads
+// to the steps through Tailscale (tailnetTitle). Wireless debugging is
+// Android's own name: use that of Android's settings.
 func AwayNotConnected(name string) string { return In(i18n.Locale()).AwayNotConnected(name) }
 
-// AwayNotConnected says "Connect {name} by cable or on this computer's Wi-Fi to set it up."
+// AwayNotConnected says "Connect {name} by cable or on this computer's Wi-Fi to set it up. While Tailscale runs on this computer, you can also…"
 // in the language of msgs.
 //
-// Under awayTitle when the phone is not connected.
+// Under awayTitle when the phone is not connected; also when turning it on
+// at an address entered by hand fails because the phone is not connected by
+// cable or Wi-Fi, while Tailscale does not run on this computer. Add phone
+// › Android is addPhoneLabel › Android, where addAndroidTailnet leads
+// to the steps through Tailscale (tailnetTitle). Wireless debugging is
+// Android's own name: use that of Android's settings.
 func (msgs Messages) AwayNotConnected(name string) string {
 	return Catalog.Format(msgs.locale, "awayNotConnected", map[string]any{"name": name})
 }
@@ -21619,18 +21635,28 @@ func (msgs Messages) PhoneAllPhones() string {
 	return Catalog.Format(msgs.locale, "phoneAllPhones", nil)
 }
 
-// PhoneAwayOff says "{name} stopped taking connections from afar, as it does when the phone restarts. When it's near this computer again, …"
+// PhoneAwayOff says "{name} stopped taking connections from afar, as it does when the phone restarts. Once this computer reaches it again …"
 // in the language the app shows.
 //
 // An offline phone's page, for a phone used away from home whose adb
-// stopped listening.
+// stopped listening. Another way means other than the connection through
+// Tailscale at port 5555 that stopped; a computer never on the phone's
+// network (a server, a VM) connects it through Tailscale at the port
+// Wireless debugging shows. Use away from home is awayTitle; Settings ›
+// Phones is settingsPageTitle › settingsSectionPhones. Wireless debugging
+// is Android's own name: use that of Android's settings.
 func PhoneAwayOff(name string) string { return In(i18n.Locale()).PhoneAwayOff(name) }
 
-// PhoneAwayOff says "{name} stopped taking connections from afar, as it does when the phone restarts. When it's near this computer again, …"
+// PhoneAwayOff says "{name} stopped taking connections from afar, as it does when the phone restarts. Once this computer reaches it again …"
 // in the language of msgs.
 //
 // An offline phone's page, for a phone used away from home whose adb
-// stopped listening.
+// stopped listening. Another way means other than the connection through
+// Tailscale at port 5555 that stopped; a computer never on the phone's
+// network (a server, a VM) connects it through Tailscale at the port
+// Wireless debugging shows. Use away from home is awayTitle; Settings ›
+// Phones is settingsPageTitle › settingsSectionPhones. Wireless debugging
+// is Android's own name: use that of Android's settings.
 func (msgs Messages) PhoneAwayOff(name string) string {
 	return Catalog.Format(msgs.locale, "phoneAwayOff", map[string]any{"name": name})
 }
@@ -30819,20 +30845,28 @@ func (msgs Messages) TailnetConnect() string {
 	return Catalog.Format(msgs.locale, "tailnetConnect", nil)
 }
 
-// TailnetConnectDetail says "Set each phone up once while it's near this computer, by cable or on the same Wi-Fi: turn on Use away from home for i…"
+// TailnetConnectDetail says "Set each phone up once while it's connected to this computer, by cable, on the same Wi-Fi or here at the port its Wir…"
 // in the language the app shows.
 //
 // Step 3: above the list of phones on the tailnet. Use away from home is
 // awayTitle; Settings › Phones is settingsPageTitle ›
-// settingsSectionPhones.
+// settingsSectionPhones. Here means this page: a phone that refuses Connect
+// can be connected below at the port its Wireless debugging shows
+// (tailnetPortField), which is how a server or a VM, never on the phone's
+// network, sets it up. Wireless debugging is Android's own name; use that
+// of Android's settings.
 func TailnetConnectDetail() string { return In(i18n.Locale()).TailnetConnectDetail() }
 
-// TailnetConnectDetail says "Set each phone up once while it's near this computer, by cable or on the same Wi-Fi: turn on Use away from home for i…"
+// TailnetConnectDetail says "Set each phone up once while it's connected to this computer, by cable, on the same Wi-Fi or here at the port its Wir…"
 // in the language of msgs.
 //
 // Step 3: above the list of phones on the tailnet. Use away from home is
 // awayTitle; Settings › Phones is settingsPageTitle ›
-// settingsSectionPhones.
+// settingsSectionPhones. Here means this page: a phone that refuses Connect
+// can be connected below at the port its Wireless debugging shows
+// (tailnetPortField), which is how a server or a VM, never on the phone's
+// network, sets it up. Wireless debugging is Android's own name; use that
+// of Android's settings.
 func (msgs Messages) TailnetConnectDetail() string {
 	return Catalog.Format(msgs.locale, "tailnetConnectDetail", nil)
 }
@@ -31034,15 +31068,21 @@ func (msgs Messages) TailnetNotListening(name string) string {
 // TailnetNotListeningDetail says "Set it up once while it's near this computer: connect it by cable or on the same Wi-Fi, then turn on Use away from ho…"
 // in the language the app shows.
 //
-// Under tailnetNotListening. Wireless debugging and IP address & Port are
-// Android's own names; use those of Android's Simplified Chinese settings.
+// Under tailnetNotListening, above the port field (tailnetPortField).
+// Wireless debugging and IP address & Port are Android's own names; use
+// those of Android's Simplified Chinese settings. Use away from home is
+// awayTitle; Settings › Phones is settingsPageTitle ›
+// settingsSectionPhones.
 func TailnetNotListeningDetail() string { return In(i18n.Locale()).TailnetNotListeningDetail() }
 
 // TailnetNotListeningDetail says "Set it up once while it's near this computer: connect it by cable or on the same Wi-Fi, then turn on Use away from ho…"
 // in the language of msgs.
 //
-// Under tailnetNotListening. Wireless debugging and IP address & Port are
-// Android's own names; use those of Android's Simplified Chinese settings.
+// Under tailnetNotListening, above the port field (tailnetPortField).
+// Wireless debugging and IP address & Port are Android's own names; use
+// those of Android's Simplified Chinese settings. Use away from home is
+// awayTitle; Settings › Phones is settingsPageTitle ›
+// settingsSectionPhones.
 func (msgs Messages) TailnetNotListeningDetail() string {
 	return Catalog.Format(msgs.locale, "tailnetNotListeningDetail", nil)
 }
