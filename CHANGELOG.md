@@ -2,7 +2,7 @@
 
 What changed for people in each release of Pinky, newest first. A version is the release's date in Asia/Shanghai and that day's count: 2026.1107.2 is the second release of 7 November 2026. Notes wait under "Unreleased" until the next release takes them; see [docs/RELEASING.md](docs/RELEASING.md).
 
-## Unreleased
+## 2026.1207.3 (2026-12-07)
 
 - On Android, Use away from home can now be turned on over a Tailscale connection at the port Wireless debugging shows, so a computer that is never on the phone's network, such as a server or a VM, can set a phone up. A phone that restarted while away can be turned on again the same way: Settings › Phones now offers Turn on again for it, not Turn off. Not yet tried on a real phone.
 - Settings › Phones no longer briefly offers Turn on again when a phone set up for Use away from home comes back online, and its words for such a phone after a restart no longer say to turn it on again before you leave, since the phone may be away already.
