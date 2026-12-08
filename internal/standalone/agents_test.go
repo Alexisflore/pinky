@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -91,8 +92,10 @@ func TestAgentsOnThePhone(t *testing.T) {
 	if !r.OK || len(token) < 20 {
 		t.Fatalf("token: %+v", r)
 	}
-	if fi, err := os.Stat(filepath.Join(data, "agents.json")); err != nil || fi.Mode().Perm() != 0o600 {
-		t.Fatalf("agents.json: %v, %v", fi, err)
+	if runtime.GOOS != "windows" { // Go reports 0666 for any writable file there
+		if fi, err := os.Stat(filepath.Join(data, "agents.json")); err != nil || fi.Mode().Perm() != 0o600 {
+			t.Fatalf("agents.json: %v, %v", fi, err)
+		}
 	}
 
 	// Without the token, nothing.

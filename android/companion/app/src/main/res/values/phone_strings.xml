@@ -517,7 +517,7 @@
     <string name="phone_agents">Let agents connect</string>
     <string name="phone_agents_desc">For an agent that runs on this phone, such as Claude Code in Termux.</string>
     <string name="phone_agents_confirm_title">Let agents on this phone use Pinky?</string>
-    <string name="phone_agents_confirm_message">An agent that runs on this phone, such as Claude Code in Termux, can then connect to Pinky with the command you copy here. Pinky asks you before each new agent, and your rules and approvals apply to it. Other apps on this phone can reach Pinky too, but get nothing without the token.</string>
+    <string name="phone_agents_confirm_message">An agent that runs on this phone, such as Claude Code in Termux, can then connect to Pinky with the command you copy here. Pinky asks you before each new agent, and your rules and approvals apply to it. Allow is remembered: under its name, that agent may then do everything, without being asked again, even after a new token. Other apps on this phone can reach Pinky too, but get nothing without the token.</string>
     <string name="phone_agents_turn_on">Turn On</string>
     <string name="phone_agents_copy">Copy command for Claude Code</string>
     <string name="phone_agents_copy_desc">Paste it in Termux. It holds the token: keep it to yourself.</string>
