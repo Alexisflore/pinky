@@ -60,7 +60,7 @@ func run(ctx context.Context) error {
 	}
 	step("ping", t0, "Android %s (API %d), features %v", info.Release, info.SDK, info.Features)
 	if !slices.Contains(info.Features, companion.FeatureOverlayDisplay) {
-		return fmt.Errorf("the app has no %s: a build that runs tasks on the phone, Android 13 and WRITE_SECURE_SETTINGS are needed", companion.FeatureOverlayDisplay)
+		return fmt.Errorf("the app has no %s: a build that runs tasks on the phone, Android 16 and WRITE_SECURE_SETTINGS are needed", companion.FeatureOverlayDisplay)
 	}
 
 	t0 = time.Now()

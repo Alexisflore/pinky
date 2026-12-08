@@ -8,14 +8,15 @@ import (
 // FeatureOverlayDisplay means the app opens and closes an overlay display
 // (OpenOverlayDisplay) and launch takes a display: the app may write
 // Android's overlay_display_devices setting, because the person granted it
-// WRITE_SECURE_SETTINGS once from a computer, on Android 13 or later. Only
+// WRITE_SECURE_SETTINGS once from a computer, on Android 16 or later
+// (before, Android's accessibility does not track overlay displays). Only
 // builds that run tasks on the phone have it, and only the app's own uid
 // may use it (docs/notes/android-overlay-display.md).
 const FeatureOverlayDisplay = "overlay_display"
 
 // OverlayDisplay is the display Android simulates for the app.
 type OverlayDisplay struct {
-	// Available says the app may open one: Android 13 and the permission.
+	// Available says the app may open one: Android 16 and the permission.
 	Available bool `json:"available"`
 	// ID is the display's id; 0 when none is open.
 	ID int `json:"display"`
@@ -34,7 +35,7 @@ const overlayOpenWait = 15 * time.Second
 // OpenOverlayDisplay asks the app for an overlay display of w×h pixels at
 // dpi that hosts its own tasks, or the one it opened before. Android shows
 // it in a floating window of its own. The error has code unsupported
-// (driver.ErrUnsupported) without the permission or before Android 13, and
+// (driver.ErrUnsupported) without the permission or before Android 16, and
 // busy when the person uses "Simulate secondary displays" themselves.
 func (c *Client) OpenOverlayDisplay(ctx context.Context, w, h, dpi int) (*OverlayDisplay, error) {
 	var d OverlayDisplay

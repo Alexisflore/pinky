@@ -6,7 +6,7 @@ The question (2026-11-13): when Pinky on an Android phone runs a task by itself,
 
 Nothing was built beyond the probe. The task brief said to stop at this point when the answer is no.
 
-One exception found later (2026-12): a display Android itself adds for the developer option Simulate secondary displays, with `own_content_only`, is trusted and public, so an ordinary app can start apps there and read and touch it, once the person granted Pinky `WRITE_SECURE_SETTINGS` from a computer: [android-overlay-display.md](android-overlay-display.md).
+One exception found later (2026-12): a display Android itself adds for the developer option Simulate secondary displays, with `own_content_only`, is trusted and public, so an ordinary app can start apps there and read and touch it, on Android 16 and later, once the person granted Pinky `WRITE_SECURE_SETTINGS` from a computer: [android-overlay-display.md](android-overlay-display.md).
 
 ## What Android allows an ordinary app
 

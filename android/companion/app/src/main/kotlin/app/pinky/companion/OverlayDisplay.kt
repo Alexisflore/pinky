@@ -37,7 +37,7 @@ class OverlayDisplay(private val context: Context) {
 
     private val prefs: SharedPreferences by lazy { context.getSharedPreferences(PREFS, Context.MODE_PRIVATE) }
 
-    /** Whether this phone and this app can have the display: Android 13 and the permission. */
+    /** Whether this phone and this app can have the display: Android 16 and the permission. */
     fun available(): Boolean =
         Build.VERSION.SDK_INT >= OverlayDisplays.MIN_SDK &&
             context.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS) == PackageManager.PERMISSION_GRANTED
@@ -70,7 +70,7 @@ class OverlayDisplay(private val context: Context) {
     @Synchronized
     private fun open(w: Int, h: Int, dpi: Int): Int {
         if (Build.VERSION.SDK_INT < OverlayDisplays.MIN_SDK) {
-            throw RequestError("unsupported", "the overlay display needs Android 13")
+            throw RequestError("unsupported", "the overlay display needs Android 16")
         }
         if (!available()) {
             throw RequestError(
@@ -172,8 +172,14 @@ object OverlayDisplays {
     /** Android's developer option "Simulate secondary displays". */
     const val SETTING = "overlay_display_devices"
 
-    /** The first Android the background screen uses, as over Wireless debugging. */
-    const val MIN_SDK = BackgroundScreen.MIN_SDK
+    /**
+     * The first Android whose accessibility tracks an overlay display:
+     * through Android 15, AccessibilityManagerService.isValidDisplay()
+     * rejects every Display.TYPE_OVERLAY display, so
+     * getWindowsOnAllDisplays() never lists it and Pinky could not read it.
+     * Android 16 (API 36) is the first without that check.
+     */
+    const val MIN_SDK = 36
 
     /** Display.FLAG_TRUSTED, hidden from apps. */
     const val FLAG_TRUSTED = 1 shl 7
